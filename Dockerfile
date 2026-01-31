@@ -46,7 +46,7 @@ echo "Pulling phi3 model..."\n\
 ollama pull phi3\n\
 \n\
 echo "Pulling biomistral model..."\n\
-ollama pull biomistral:7b-chat\n\
+ollama pull biomistral\n\
 \n\
 echo "Models ready! Starting FastAPI server..."\n\
 exec uvicorn server:app --host 0.0.0.0 --port 7860\n\

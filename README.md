@@ -89,7 +89,7 @@ START → Agent1 (subscribes to START) → publishes to TOPIC_A
 This deployment includes two models optimized for free-tier resources:
 
 - **phi3**: General-purpose, balanced (3.8B parameters) - Great for text analysis, SQL generation, summarization
-- **biomistral:7b-chat**: Medical/scientific domain (7B parameters) - Specialized for healthcare and scientific tasks
+- **biomistral**: Medical/scientific domain (7B parameters) - Specialized for healthcare and scientific tasks
 
 These two models provide a good balance between general and specialized capabilities while fitting within resource constraints.
 
@@ -120,7 +120,3 @@ Perfect for learning:
 - Pub/Sub messaging patterns
 - Asynchronous agent orchestration
 - Dynamic workflow composition
-
-## License
-
-MIT License

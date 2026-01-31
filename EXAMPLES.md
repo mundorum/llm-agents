@@ -1,6 +1,6 @@
 # Pub/Sub Multi-Agent System - Example Configurations
 
-**Note**: This deployment includes **phi3** (general purpose) and **biomistral:7b-chat** (medical/scientific) models.
+**Note**: This deployment includes **phi3** (general purpose) and **biomistral** (medical/scientific) models.
 
 ## Example 1: Natural Language to SQL Pipeline (using phi3)
 
@@ -71,7 +71,7 @@ Patient report: {input}
 Extract all symptoms mentioned in the patient report.
 List them clearly and concisely.
 ```
-- **Model**: biomistral:7b-chat
+- **Model**: biomistral
 - **Subscribe Topic**: START
 - **Publish Topic**: SYMPTOMS_EXTRACTED
 
@@ -89,7 +89,7 @@ Provide a preliminary medical assessment including:
 
 Note: This is for educational purposes only, not medical advice.
 ```
-- **Model**: biomistral:7b-chat
+- **Model**: biomistral
 - **Subscribe Topic**: SYMPTOMS_EXTRACTED
 - **Publish Topic**: ASSESSMENT_COMPLETE
 
@@ -198,7 +198,7 @@ Categorize these symptoms by body system:
 
 List each symptom under its appropriate category.
 ```
-- **Model**: biomistral:7b-chat
+- **Model**: biomistral
 - **Subscribe Topic**: START
 - **Publish Topic**: SYMPTOMS_CATEGORIZED
 
@@ -216,7 +216,7 @@ Based on these symptoms, provide:
 
 Note: This is for educational purposes only.
 ```
-- **Model**: biomistral:7b-chat
+- **Model**: biomistral
 - **Subscribe Topic**: SYMPTOMS_CATEGORIZED  
 - **Publish Topic**: DIAGNOSIS_COMPLETE
 
@@ -233,7 +233,7 @@ Note: This is for educational purposes only.
 
 3. **Model Selection**:
    - **phi3**: General purpose tasks - text analysis, SQL, summarization, classification
-   - **biomistral:7b-chat**: Medical and scientific tasks - diagnosis, research analysis, clinical reasoning
+   - **biomistral**: Medical and scientific tasks - diagnosis, research analysis, clinical reasoning
 
 4. **Chain Design**:
    - Start simple with 2-3 agents
