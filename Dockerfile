@@ -31,7 +31,7 @@ EXPOSE 7860
 ENV OLLAMA_HOST=0.0.0.0:11434
 ENV PYTHONUNBUFFERED=1
 
-# Create startup script that pulls all needed models
+# Create startup script - only phi3 and biomistral for free tier
 RUN echo '#!/bin/bash\n\
 set -e\n\
 \n\
@@ -42,16 +42,14 @@ OLLAMA_PID=$!\n\
 echo "Waiting for Ollama to be ready..."\n\
 sleep 10\n\
 \n\
-echo "Pulling models (this may take several minutes)..."\n\
-ollama pull phi3 &\n\
-ollama pull llama3.2:3b &\n\
-ollama pull gemma2:2b &\n\
-ollama pull mistral &\n\
-ollama pull biomistral:7b-chat &\n\
-wait\n\
+echo "Pulling phi3 model..."\n\
+ollama pull phi3\n\
 \n\
-echo "All models ready! Starting FastAPI server..."\n\
-uvicorn server:app --host 0.0.0.0 --port 7860\n\
+echo "Pulling biomistral model..."\n\
+ollama pull biomistral:7b-chat\n\
+\n\
+echo "Models ready! Starting FastAPI server..."\n\
+exec uvicorn server:app --host 0.0.0.0 --port 7860\n\
 ' > /app/start.sh && chmod +x /app/start.sh
 
 # Run the startup script

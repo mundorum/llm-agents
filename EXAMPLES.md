@@ -1,6 +1,8 @@
 # Pub/Sub Multi-Agent System - Example Configurations
 
-## Example 1: Natural Language to SQL Pipeline
+**Note**: This deployment includes **phi3** (general purpose) and **biomistral:7b-chat** (medical/scientific) models.
+
+## Example 1: Natural Language to SQL Pipeline (using phi3)
 
 ### Agent 1: Question Analyzer
 - **Title**: Question Analyzer
@@ -35,7 +37,7 @@ Database schema:
 Generate a SQL query that answers the user's question.
 Return ONLY the SQL query, no explanation.
 ```
-- **Model**: llama3.2:3b
+- **Model**: phi3
 - **Subscribe Topic**: QUESTION_ANALYZED
 - **Publish Topic**: SQL_GENERATED
 
@@ -52,7 +54,7 @@ Schema:
 If valid, return "VALID: " followed by the query.
 If invalid, return "INVALID: " followed by the corrected query.
 ```
-- **Model**: gemma2:2b
+- **Model**: phi3
 - **Subscribe Topic**: SQL_GENERATED
 - **Publish Topic**: RESULT
 
@@ -93,7 +95,7 @@ Note: This is for educational purposes only, not medical advice.
 
 ---
 
-## Example 3: Research Paper Analysis
+## Example 3: Research Paper Analysis (using phi3)
 
 ### Agent 1: Abstract Analyzer
 - **Title**: Abstract Analyzer
@@ -106,7 +108,7 @@ Analyze the abstract and extract:
 2. Methodology
 3. Key findings
 ```
-- **Model**: mistral
+- **Model**: phi3
 - **Subscribe Topic**: START
 - **Publish Topic**: ABSTRACT_ANALYZED
 
@@ -135,13 +137,13 @@ Based on this methodology review:
 
 Generate a comprehensive summary of the paper suitable for a literature review.
 ```
-- **Model**: llama3.2:3b
+- **Model**: phi3
 - **Subscribe Topic**: METHODOLOGY_REVIEWED
 - **Publish Topic**: SUMMARY_COMPLETE
 
 ---
 
-## Example 4: Content Moderation Pipeline
+## Example 4: Content Moderation Pipeline (using phi3)
 
 ### Agent 1: Content Classifier
 - **Title**: Content Classifier
@@ -156,7 +158,7 @@ Classify this content into one of these categories:
 
 Provide classification and brief reasoning.
 ```
-- **Model**: gemma2:2b
+- **Model**: phi3
 - **Subscribe Topic**: START
 - **Publish Topic**: CLASSIFIED
 
@@ -179,47 +181,44 @@ If not NEEDS_REVIEW, just respond "NO REVIEW NEEDED"
 
 ---
 
-## Example 5: Multi-Language Translation Chain
+## Example 5: Medical Diagnosis with Biomistral
 
-### Agent 1: English to Spanish
-- **Title**: EN to ES Translator
+### Agent 1: Symptom Categorizer
+- **Title**: Symptom Categorizer  
 - **Prompt**:
 ```
-Translate this text to Spanish:
-{input}
+Patient symptoms: {input}
 
-Provide only the translation.
+Categorize these symptoms by body system:
+- Cardiovascular
+- Respiratory  
+- Neurological
+- Gastrointestinal
+- Other
+
+List each symptom under its appropriate category.
 ```
-- **Model**: llama3.2:3b
+- **Model**: biomistral:7b-chat
 - **Subscribe Topic**: START
-- **Publish Topic**: ES_TRANSLATED
+- **Publish Topic**: SYMPTOMS_CATEGORIZED
 
-### Agent 2: Spanish to French
-- **Title**: ES to FR Translator
+### Agent 2: Diagnostic Reasoning
+- **Title**: Diagnostic Reasoning
 - **Prompt**:
 ```
-Translate this Spanish text to French:
+Categorized symptoms:
 {input}
 
-Provide only the translation.
-```
-- **Model**: mistral
-- **Subscribe Topic**: ES_TRANSLATED
-- **Publish Topic**: FR_TRANSLATED
+Based on these symptoms, provide:
+1. Most likely differential diagnoses (top 3)
+2. Supporting evidence for each
+3. Recommended diagnostic tests
 
-### Agent 3: Quality Check
-- **Title**: Translation Quality Checker
-- **Prompt**:
+Note: This is for educational purposes only.
 ```
-Original: (in input from START)
-Final translation: {input}
-
-Compare the meaning and check if the translation chain preserved the original meaning.
-Rate quality: EXCELLENT/GOOD/FAIR/POOR
-```
-- **Model**: phi3
-- **Subscribe Topic**: FR_TRANSLATED
-- **Publish Topic**: QUALITY_CHECKED
+- **Model**: biomistral:7b-chat
+- **Subscribe Topic**: SYMPTOMS_CATEGORIZED  
+- **Publish Topic**: DIAGNOSIS_COMPLETE
 
 ---
 
@@ -233,11 +232,8 @@ Rate quality: EXCELLENT/GOOD/FAIR/POOR
    - Both can be used together
 
 3. **Model Selection**:
-   - **gemma2:2b**: Fast, simple tasks
-   - **llama3.2:3b**: Balanced speed/quality
-   - **phi3**: General purpose, reliable
-   - **mistral**: Complex reasoning
-   - **biomistral:7b-chat**: Medical/scientific domains
+   - **phi3**: General purpose tasks - text analysis, SQL, summarization, classification
+   - **biomistral:7b-chat**: Medical and scientific tasks - diagnosis, research analysis, clinical reasoning
 
 4. **Chain Design**:
    - Start simple with 2-3 agents

@@ -86,11 +86,12 @@ START → Agent1 (subscribes to START) → publishes to TOPIC_A
 
 ## Supported Models
 
-- **phi3**: General-purpose, balanced (3.8B parameters)
-- **llama3.2:3b**: Fast, efficient (3B parameters)
-- **gemma2:2b**: Lightweight, quick responses (2B parameters)
-- **mistral**: High-quality, versatile (7B parameters)
-- **biomistral:7b-chat**: Medical/scientific domain (7B parameters)
+This deployment includes two models optimized for free-tier resources:
+
+- **phi3**: General-purpose, balanced (3.8B parameters) - Great for text analysis, SQL generation, summarization
+- **biomistral:7b-chat**: Medical/scientific domain (7B parameters) - Specialized for healthcare and scientific tasks
+
+These two models provide a good balance between general and specialized capabilities while fitting within resource constraints.
 
 ## Architecture
 
