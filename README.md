@@ -1,12 +1,125 @@
 ---
-title: Agent Publish Subscribe
-emoji: 🦀
-colorFrom: green
-colorTo: blue
+title: Pub/Sub Multi-Agent System
+emoji: 📡
+colorFrom: purple
+colorTo: pink
 sdk: docker
 pinned: false
 license: gpl-3.0
 short_description: Agent with Publish/Subscribe
 ---
 
-Check out the configuration reference at https://huggingface.co/docs/hub/spaces-config-reference
+# Pub/Sub Multi-Agent System
+
+A dynamic multi-agent orchestration system using publish/subscribe architecture with small language models.
+
+## Overview
+
+This system allows you to create and orchestrate multiple AI agents that communicate through a message bus using the publish/subscribe pattern. Each agent:
+- Subscribes to specific topics
+- Processes messages when triggered
+- Publishes results to new topics
+- Uses configurable language models
+
+## Features
+
+- 🔄 **Dynamic Agent Creation**: Add/remove agents on the fly
+- 📡 **Pub/Sub Architecture**: Event-driven agent orchestration
+- 🤖 **Multiple Models**: Support for phi3, llama3.2, gemma2, mistral, and biomistral
+- 🎯 **Topic-Based Routing**: Agents communicate through named topics
+- 📋 **Real-Time Logging**: Watch the message flow through the bus
+- ⚙️ **Customizable Prompts**: Each agent has its own prompt template
+
+## How It Works
+
+### 1. Agent Configuration
+Each agent has:
+- **Title**: A descriptive name
+- **Prompt**: Template for processing (can use `{schema}` and `{input}` placeholders)
+- **Model**: Which LLM to use
+- **Subscribe Topic**: Which topic triggers this agent
+- **Publish Topic**: Where to publish results
+
+### 2. Message Bus
+- Agents subscribe to topics during initialization
+- System publishes "START" message to begin
+- Agents process messages and publish results
+- Chain continues until no more subscribers
+
+### 3. Execution Flow
+```
+START → Agent1 (subscribes to START) → publishes to TOPIC_A
+     → Agent2 (subscribes to TOPIC_A) → publishes to TOPIC_B
+     → Agent3 (subscribes to TOPIC_B) → publishes to DONE
+```
+
+## Example Use Case: NL to SQL Pipeline
+
+**Agent 1: Schema Analyzer**
+- Subscribe: `START`
+- Publish: `SCHEMA_ANALYZED`
+- Prompt: Analyze database schema and identify relevant tables
+
+**Agent 2: SQL Generator**
+- Subscribe: `SCHEMA_ANALYZED`
+- Publish: `SQL_GENERATED`
+- Prompt: Generate SQL query based on analyzed schema
+
+**Agent 3: SQL Validator**
+- Subscribe: `SQL_GENERATED`
+- Publish: `SQL_VALIDATED`
+- Prompt: Validate and optimize the SQL query
+
+## Example Use Case: Medical Analysis (with BioMistral)
+
+**Agent 1: Symptom Analyzer**
+- Subscribe: `START`
+- Publish: `SYMPTOMS_ANALYZED`
+- Model: `biomistral:7b-chat`
+- Prompt: Analyze medical symptoms from input
+
+**Agent 2: Diagnosis Suggester**
+- Subscribe: `SYMPTOMS_ANALYZED`
+- Publish: `DIAGNOSIS_SUGGESTED`
+- Model: `biomistral:7b-chat`
+- Prompt: Suggest possible diagnoses based on symptoms
+
+## Supported Models
+
+- **phi3**: General-purpose, balanced (3.8B parameters)
+- **llama3.2:3b**: Fast, efficient (3B parameters)
+- **gemma2:2b**: Lightweight, quick responses (2B parameters)
+- **mistral**: High-quality, versatile (7B parameters)
+- **biomistral:7b-chat**: Medical/scientific domain (7B parameters)
+
+## Architecture
+
+```
+Web UI (React) → FastAPI Server → Message Bus
+                                    ↓
+                              Agent 1 (LLM)
+                                    ↓
+                              Agent 2 (LLM)
+                                    ↓
+                              Agent 3 (LLM)
+```
+
+## Technical Stack
+
+- **Backend**: FastAPI with streaming responses
+- **Frontend**: React with Tailwind CSS
+- **LLM Runtime**: Ollama
+- **Orchestration**: Custom pub/sub message bus
+
+## Educational Value
+
+Perfect for learning:
+- Event-driven architectures
+- Multi-agent systems design
+- Pub/Sub messaging patterns
+- Asynchronous agent orchestration
+- Dynamic workflow composition
+
+## License
+
+MIT License
