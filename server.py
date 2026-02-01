@@ -28,15 +28,20 @@ static_dir.mkdir(exist_ok=True)
 app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
 # Models
+class DataSource(BaseModel):
+    label: str
+    content: str
+
 class Agent(BaseModel):
     title: str
     prompt: str
     model: str
     subscribe_topic: str
-    publish_topic: str
+    publish_topic: Optional[str] = None
+    show_result: bool = False
 
 class ExecutionRequest(BaseModel):
-    schema: str
+    data_sources: List[DataSource]
     user_question: str = ""
     agents: List[Agent]
 
@@ -79,22 +84,23 @@ def get_llm(model_name: str):
     return Ollama(model=model_name, temperature=0.1)
 
 # Execute agent
-async def execute_agent(agent: Agent, input_content: str, schema: str, user_question: str) -> str:
+async def execute_agent(agent: Agent, input_content: str, data_sources: List[DataSource], user_question: str) -> str:
     """Execute a single agent with the given input"""
     llm = get_llm(agent.model)
     
-    # Replace placeholders in prompt
-    prompt_text = (agent.prompt
-                   .replace("{schema}", schema)
-                   .replace("{input}", input_content)
-                   .replace("{question}", user_question))
+    # Start with the base prompt
+    prompt_text = agent.prompt
     
-    # Create and invoke prompt
-    prompt = PromptTemplate(
-        input_variables=[],
-        template=prompt_text
-    )
+    # Replace standard placeholders
+    prompt_text = prompt_text.replace("{input}", input_content)
+    prompt_text = prompt_text.replace("{question}", user_question)
     
+    # Replace data source placeholders
+    for ds in data_sources:
+        placeholder = "{" + ds.label + "}"
+        prompt_text = prompt_text.replace(placeholder, ds.content)
+    
+    # Invoke LLM
     result = llm.invoke(prompt_text)
     
     return result if isinstance(result, str) else str(result)
@@ -151,17 +157,17 @@ async def execute_pipeline(request: ExecutionRequest) -> AsyncGenerator[str, Non
                     
                     # Execute agent
                     try:
-                        result = await execute_agent(agent, message_content, request.schema, request.user_question)
+                        result = await execute_agent(agent, message_content, request.data_sources, request.user_question)
                         yield create_event("agent_output", content=result)
                         
-                        # Publish result to agent's publish topic
+                        # If agent wants to show result, send it to frontend
+                        if agent.show_result:
+                            yield create_event("show_result", agent=agent.title, content=result)
+                        
+                        # Publish result to agent's publish topic (if specified)
                         if agent.publish_topic:
                             bus.publish(agent.publish_topic, result)
                             yield create_event("message_published", topic=agent.publish_topic, content=result)
-                            
-                            # If publishing to FINAL, send special event to frontend
-                            if agent.publish_topic == "FINAL":
-                                yield create_event("final_result", content=result)
                         
                         yield create_event("agent_completed", agent=agent.title)
                         

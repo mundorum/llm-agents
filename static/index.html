@@ -17,10 +17,12 @@
 
         const PubSubAgentSystem = () => {
           const [agents, setAgents] = useState([]);
-          const [schema, setSchema] = useState(`Tables:
+          const [dataSources, setDataSources] = useState([
+            { id: Date.now(), label: 'Schema', content: `Tables:
 - products (id, name, category, price)
 - orders (id, customer_id, order_date, total)
-- order_items (id, order_id, product_id, quantity, price)`);
+- order_items (id, order_id, product_id, quantity, price)` }
+          ]);
           const [userQuestion, setUserQuestion] = useState('');
           const [finalResult, setFinalResult] = useState('');
           const [logs, setLogs] = useState('');
@@ -44,7 +46,8 @@
               prompt: '',
               model: 'phi3',
               subscribeTopic: '',
-              publishTopic: ''
+              publishTopic: '',
+              showResult: false
             };
             setAgents([...agents, newAgent]);
           };
@@ -59,6 +62,44 @@
             ));
           };
 
+          const addDataSource = () => {
+            const newDataSource = {
+              id: Date.now(),
+              label: `Data${dataSources.length + 1}`,
+              content: ''
+            };
+            setDataSources([...dataSources, newDataSource]);
+          };
+
+          const removeDataSource = (id) => {
+            setDataSources(dataSources.filter(ds => ds.id !== id));
+          };
+
+          const updateDataSource = (id, field, value) => {
+            setDataSources(dataSources.map(ds => 
+              ds.id === id ? { ...ds, [field]: value } : ds
+            ));
+          };
+
+          const handleFileUpload = async (id, event) => {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = (e) => {
+              const fileContent = e.target.result;
+              setDataSources(dataSources.map(ds => {
+                if (ds.id === id) {
+                  const existingContent = ds.content || '';
+                  const separator = existingContent ? '\n\n--- Uploaded File ---\n\n' : '';
+                  return { ...ds, content: existingContent + separator + fileContent };
+                }
+                return ds;
+              }));
+            };
+            reader.readAsText(file);
+          };
+
           const executeSystem = async () => {
             setIsExecuting(true);
             setLogs('');
@@ -66,6 +107,7 @@
             
             addLog('Initializing Pub/Sub Agent System...', 'info');
             addLog(`Total agents configured: ${agents.length}`, 'info');
+            addLog(`Data sources: ${dataSources.length}`, 'info');
             if (userQuestion) {
               addLog(`User Question: ${userQuestion}`, 'info');
             }
@@ -77,14 +119,18 @@
                   'Content-Type': 'application/json',
                 },
                 body: JSON.stringify({
-                  schema,
+                  data_sources: dataSources.map(ds => ({
+                    label: ds.label,
+                    content: ds.content
+                  })),
                   user_question: userQuestion,
                   agents: agents.map(a => ({
                     title: a.title,
                     prompt: a.prompt,
                     model: a.model,
                     subscribe_topic: a.subscribeTopic,
-                    publish_topic: a.publishTopic
+                    publish_topic: a.publishTopic || null,
+                    show_result: a.showResult
                   }))
                 }),
               });
@@ -124,9 +170,11 @@
                         addLog(`Output: ${data.content}`, 'info');
                       } else if (data.type === 'agent_completed') {
                         addLog(`Agent "${data.agent}" completed`, 'success');
-                      } else if (data.type === 'final_result') {
-                        addLog(`\n=== FINAL RESULT ===`, 'success');
-                        setFinalResult(data.content);
+                      } else if (data.type === 'show_result') {
+                        setFinalResult(prev => {
+                          const separator = prev ? '\n\n--- ' + data.agent + ' ---\n\n' : '--- ' + data.agent + ' ---\n\n';
+                          return prev + separator + data.content;
+                        });
                       } else if (data.type === 'no_subscribers') {
                         addLog(`No subscribers for topic "${data.topic}"`, 'error');
                       } else if (data.type === 'execution_complete') {
@@ -165,19 +213,6 @@
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                   {/* Left Column - Configuration */}
                   <div className="space-y-4">
-                    {/* Database Schema */}
-                    <div className="bg-white rounded-lg shadow p-4">
-                      <label className="block text-sm font-semibold text-gray-700 mb-2">
-                        📊 Database Schema
-                      </label>
-                      <textarea
-                        value={schema}
-                        onChange={(e) => setSchema(e.target.value)}
-                        className="w-full h-32 p-3 border border-gray-300 rounded-lg font-mono text-sm focus:ring-2 focus:ring-purple-500 focus:border-transparent"
-                        placeholder="Enter database schema..."
-                      />
-                    </div>
-
                     {/* User Question */}
                     <div className="bg-white rounded-lg shadow p-4">
                       <label className="block text-sm font-semibold text-gray-700 mb-2">
@@ -189,6 +224,69 @@
                         className="w-full h-24 p-3 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-purple-500 focus:border-transparent"
                         placeholder="Enter your question (available as {question} in prompts)..."
                       />
+                    </div>
+
+                    {/* Data Sources */}
+                    <div className="bg-white rounded-lg shadow p-4">
+                      <div className="flex justify-between items-center mb-4">
+                        <h2 className="text-lg font-semibold text-gray-700">Data Sources ({dataSources.length})</h2>
+                        <button
+                          onClick={addDataSource}
+                          className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg flex items-center gap-2 transition-colors text-sm"
+                        >
+                          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
+                          </svg>
+                          Add Data Source
+                        </button>
+                      </div>
+
+                      <div className="space-y-3 max-h-96 overflow-y-auto">
+                        {dataSources.map((ds) => (
+                          <div key={ds.id} className="border border-gray-200 rounded-lg p-3 space-y-2 bg-blue-50">
+                            <div className="flex justify-between items-start gap-2">
+                              <div className="flex-1">
+                                <label className="block text-xs font-medium text-gray-600 mb-1">Label (use as {`{${ds.label}}`} in prompts)</label>
+                                <input
+                                  type="text"
+                                  value={ds.label}
+                                  onChange={(e) => updateDataSource(ds.id, 'label', e.target.value)}
+                                  className="w-full p-2 border border-gray-300 rounded text-sm font-semibold focus:ring-2 focus:ring-blue-500"
+                                  placeholder="e.g., Schema, Context, Data"
+                                />
+                              </div>
+                              <button
+                                onClick={() => removeDataSource(ds.id)}
+                                className="text-red-500 hover:text-red-700 mt-6"
+                              >
+                                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                                </svg>
+                              </button>
+                            </div>
+                            
+                            <div>
+                              <label className="block text-xs font-medium text-gray-600 mb-1">Content</label>
+                              <textarea
+                                value={ds.content}
+                                onChange={(e) => updateDataSource(ds.id, 'content', e.target.value)}
+                                className="w-full h-24 p-2 border border-gray-300 rounded text-sm font-mono focus:ring-2 focus:ring-blue-500"
+                                placeholder="Enter content or upload file below..."
+                              />
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-medium text-gray-600 mb-1">Upload File (optional)</label>
+                              <input
+                                type="file"
+                                accept=".txt,.csv"
+                                onChange={(e) => handleFileUpload(ds.id, e)}
+                                className="w-full text-xs file:mr-4 file:py-2 file:px-4 file:rounded file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
+                              />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
                     </div>
 
                     {/* Agents */}
@@ -210,7 +308,7 @@
                         {agents.length === 0 ? (
                           <p className="text-gray-500 text-center py-8">No agents configured. Click "Add Agent" to start.</p>
                         ) : (
-                          agents.map((agent, index) => (
+                          agents.map((agent) => (
                             <div key={agent.id} className="border border-gray-200 rounded-lg p-4 space-y-3 bg-gray-50">
                               <div className="flex justify-between items-start">
                                 <input
@@ -236,7 +334,7 @@
                                   value={agent.prompt}
                                   onChange={(e) => updateAgent(agent.id, 'prompt', e.target.value)}
                                   className="w-full h-24 p-2 border border-gray-300 rounded text-sm font-mono focus:ring-2 focus:ring-purple-500"
-                                  placeholder="Use {schema}, {input}, {question} as placeholders"
+                                  placeholder="Use {question}, {input}, and data source labels like {Schema}"
                                 />
                               </div>
 
@@ -265,15 +363,28 @@
                                   />
                                 </div>
                                 <div>
-                                  <label className="block text-xs font-medium text-gray-600 mb-1">Publish Topic</label>
+                                  <label className="block text-xs font-medium text-gray-600 mb-1">Publish Topic (optional)</label>
                                   <input
                                     type="text"
                                     value={agent.publishTopic}
                                     onChange={(e) => updateAgent(agent.id, 'publishTopic', e.target.value)}
                                     className="w-full p-2 border border-gray-300 rounded text-sm focus:ring-2 focus:ring-purple-500"
-                                    placeholder="e.g., SQL_GENERATED"
+                                    placeholder="Leave empty to not publish"
                                   />
                                 </div>
+                              </div>
+
+                              <div className="flex items-center gap-2">
+                                <input
+                                  type="checkbox"
+                                  id={`showResult-${agent.id}`}
+                                  checked={agent.showResult}
+                                  onChange={(e) => updateAgent(agent.id, 'showResult', e.target.checked)}
+                                  className="w-4 h-4 text-purple-600 focus:ring-purple-500 border-gray-300 rounded"
+                                />
+                                <label htmlFor={`showResult-${agent.id}`} className="text-sm font-medium text-gray-700">
+                                  Show result in Final Result box
+                                </label>
                               </div>
                             </div>
                           ))
@@ -312,13 +423,13 @@
                     {/* Final Result */}
                     <div className="bg-white rounded-lg shadow p-4">
                       <label className="block text-sm font-semibold text-gray-700 mb-2">
-                        ✨ Final Result (from FINAL topic)
+                        ✨ Final Result
                       </label>
                       <textarea
                         value={finalResult}
                         readOnly
                         className="w-full h-48 p-3 border border-gray-300 rounded-lg text-sm bg-green-50 focus:outline-none overflow-auto"
-                        placeholder="The result from agents publishing to 'FINAL' topic will appear here..."
+                        placeholder="Results from agents with 'Show result' checked will appear here..."
                       />
                     </div>
 
