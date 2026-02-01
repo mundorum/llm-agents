@@ -45,6 +45,9 @@ sleep 10\n\
 echo "Pulling phi3 model..."\n\
 ollama pull phi3\n\
 \n\
+echo "Pulling biomistral model..."\n\
+ollama pull cniongolo/biomistral\n\
+\n\
 echo "Models ready! Starting FastAPI server..."\n\
 exec uvicorn server:app --host 0.0.0.0 --port 7860\n\
 ' > /app/start.sh && chmod +x /app/start.sh

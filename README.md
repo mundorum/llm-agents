@@ -35,10 +35,10 @@ This system allows you to create and orchestrate multiple AI agents that communi
 ### 1. Agent Configuration
 Each agent has:
 - **Title**: A descriptive name
-- **Prompt**: Template for processing (can use `{schema}` and `{input}` placeholders)
+- **Prompt**: Template for processing (can use `{schema}`, `{input}`, and `{question}` placeholders)
 - **Model**: Which LLM to use
 - **Subscribe Topic**: Which topic triggers this agent
-- **Publish Topic**: Where to publish results
+- **Publish Topic**: Where to publish results (use "FINAL" for end results)
 
 ### 2. Message Bus
 - Agents subscribe to topics during initialization
@@ -48,9 +48,15 @@ Each agent has:
 
 ### 3. Execution Flow
 ```
-START → Agent1 (subscribes to START) → publishes to TOPIC_A
-     → Agent2 (subscribes to TOPIC_A) → publishes to TOPIC_B
-     → Agent3 (subscribes to TOPIC_B) → publishes to DONE
+User enters question → Published to START topic
+     ↓
+Agent1 (subscribes to START) → publishes to TOPIC_A
+     ↓
+Agent2 (subscribes to TOPIC_A) → publishes to TOPIC_B
+     ↓
+Agent3 (subscribes to TOPIC_B) → publishes to FINAL
+     ↓
+Final result displayed to user
 ```
 
 ## Example Use Case: NL to SQL Pipeline
@@ -86,14 +92,12 @@ START → Agent1 (subscribes to START) → publishes to TOPIC_A
 
 ## Supported Models
 
-This deployment uses **phi3** (3.8B parameters) - a general-purpose model that handles:
-- Text analysis and classification
-- SQL query generation
-- Summarization and extraction
-- Question answering
-- General reasoning tasks
+This deployment includes two models optimized for different tasks:
 
-The single-model approach ensures fast startup and reliable performance on free-tier resources.
+- **phi3**: General-purpose model (3.8B parameters) - Great for text analysis, SQL generation, summarization, reasoning
+- **cniongolo/biomistral**: Medical/scientific domain model - Specialized for healthcare and biomedical tasks
+
+These models provide a good balance between general and specialized capabilities.
 
 ## Architecture
 
@@ -122,4 +126,3 @@ Perfect for learning:
 - Pub/Sub messaging patterns
 - Asynchronous agent orchestration
 - Dynamic workflow composition
-

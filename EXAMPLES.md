@@ -1,6 +1,8 @@
 # Pub/Sub Multi-Agent System - Example Configurations
 
-**Note**: This deployment uses **phi3** for all agents. phi3 is a capable general-purpose model suitable for most tasks.
+**Note**: This deployment includes **phi3** (general purpose) and **cniongolo/biomistral** (medical/scientific) models.
+
+**Important**: Use `{question}` in prompts to access the user's question, `{schema}` for database schema, and `{input}` for messages from subscribed topics.
 
 ## Example 1: Natural Language to SQL Pipeline (using phi3)
 
@@ -11,7 +13,7 @@
 Given this database schema:
 {schema}
 
-User question: {input}
+User question: {question}
 
 Analyze the question and identify:
 1. What tables are needed
@@ -33,6 +35,8 @@ Based on this analysis:
 
 Database schema:
 {schema}
+
+Original question: {question}
 
 Generate a SQL query that answers the user's question.
 Return ONLY the SQL query, no explanation.
@@ -56,22 +60,24 @@ If invalid, return "INVALID: " followed by the corrected query.
 ```
 - **Model**: phi3
 - **Subscribe Topic**: SQL_GENERATED
-- **Publish Topic**: RESULT
+- **Publish Topic**: FINAL
 
 ---
 
 ## Example 2: Medical Symptom Analysis (Using BioMistral)
 
+**User Question**: "Patient has fever, cough, and shortness of breath for 3 days"
+
 ### Agent 1: Symptom Extractor
 - **Title**: Symptom Extractor
 - **Prompt**:
 ```
-Patient report: {input}
+Patient report: {question}
 
 Extract all symptoms mentioned in the patient report.
 List them clearly and concisely.
 ```
-- **Model**: phi3
+- **Model**: cniongolo/biomistral
 - **Subscribe Topic**: START
 - **Publish Topic**: SYMPTOMS_EXTRACTED
 
@@ -89,7 +95,9 @@ Provide a preliminary medical assessment including:
 
 Note: This is for educational purposes only, not medical advice.
 ```
-- **Model**: phi3
+- **Model**: cniongolo/biomistral
+- **Subscribe Topic**: SYMPTOMS_EXTRACTED
+- **Publish Topic**: FINAL
 - **Subscribe Topic**: SYMPTOMS_EXTRACTED
 - **Publish Topic**: ASSESSMENT_COMPLETE
 
@@ -227,12 +235,18 @@ Note: This is for educational purposes only.
 1. **Clear Subscribe/Publish Topics**: Use descriptive names like "SQL_GENERATED" not just "STEP2"
 
 2. **Prompt Placeholders**: 
+   - Use `{question}` for the user's input question
    - Use `{input}` for the message from the subscribed topic
    - Use `{schema}` to access the database schema
-   - Both can be used together
+   - All three can be used together in any prompt
 
 3. **Model Selection**:
-   - **phi3**: Versatile general-purpose model suitable for all tasks in this system
+   - **phi3**: Versatile general-purpose model - text analysis, SQL, reasoning, classification
+   - **cniongolo/biomistral**: Medical and scientific tasks - diagnosis, clinical reasoning, biomedical analysis
+
+4. **Final Results**:
+   - Publish to topic "FINAL" to display results in the Final Result box
+   - Only the last agent in your chain should publish to FINAL
 
 4. **Chain Design**:
    - Start simple with 2-3 agents

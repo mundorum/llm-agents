@@ -37,6 +37,7 @@ class Agent(BaseModel):
 
 class ExecutionRequest(BaseModel):
     schema: str
+    user_question: str = ""
     agents: List[Agent]
 
 # Pub/Sub Bus
@@ -78,12 +79,15 @@ def get_llm(model_name: str):
     return Ollama(model=model_name, temperature=0.1)
 
 # Execute agent
-async def execute_agent(agent: Agent, input_content: str, schema: str) -> str:
+async def execute_agent(agent: Agent, input_content: str, schema: str, user_question: str) -> str:
     """Execute a single agent with the given input"""
     llm = get_llm(agent.model)
     
     # Replace placeholders in prompt
-    prompt_text = agent.prompt.replace("{schema}", schema).replace("{input}", input_content)
+    prompt_text = (agent.prompt
+                   .replace("{schema}", schema)
+                   .replace("{input}", input_content)
+                   .replace("{question}", user_question))
     
     # Create and invoke prompt
     prompt = PromptTemplate(
@@ -112,8 +116,9 @@ async def execute_pipeline(request: ExecutionRequest) -> AsyncGenerator[str, Non
                 yield create_event("agent_subscribed", agent=agent.title, topic=agent.subscribe_topic)
         
         # Publish START message
-        bus.publish("START", "System initialized")
-        yield create_event("message_published", topic="START", content="System initialized")
+        start_message = request.user_question if request.user_question else "System initialized"
+        bus.publish("START", start_message)
+        yield create_event("message_published", topic="START", content=start_message)
         
         # Process messages in the bus
         processed_topics = set()
@@ -146,13 +151,17 @@ async def execute_pipeline(request: ExecutionRequest) -> AsyncGenerator[str, Non
                     
                     # Execute agent
                     try:
-                        result = await execute_agent(agent, message_content, request.schema)
+                        result = await execute_agent(agent, message_content, request.schema, request.user_question)
                         yield create_event("agent_output", content=result)
                         
                         # Publish result to agent's publish topic
                         if agent.publish_topic:
                             bus.publish(agent.publish_topic, result)
                             yield create_event("message_published", topic=agent.publish_topic, content=result)
+                            
+                            # If publishing to FINAL, send special event to frontend
+                            if agent.publish_topic == "FINAL":
+                                yield create_event("final_result", content=result)
                         
                         yield create_event("agent_completed", agent=agent.title)
                         
