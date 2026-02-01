@@ -86,12 +86,14 @@ START → Agent1 (subscribes to START) → publishes to TOPIC_A
 
 ## Supported Models
 
-This deployment includes two models optimized for free-tier resources:
+This deployment uses **phi3** (3.8B parameters) - a general-purpose model that handles:
+- Text analysis and classification
+- SQL query generation
+- Summarization and extraction
+- Question answering
+- General reasoning tasks
 
-- **phi3**: General-purpose, balanced (3.8B parameters) - Great for text analysis, SQL generation, summarization
-- **biomistral**: Medical/scientific domain (7B parameters) - Specialized for healthcare and scientific tasks
-
-These two models provide a good balance between general and specialized capabilities while fitting within resource constraints.
+The single-model approach ensures fast startup and reliable performance on free-tier resources.
 
 ## Architecture
 
@@ -120,3 +122,4 @@ Perfect for learning:
 - Pub/Sub messaging patterns
 - Asynchronous agent orchestration
 - Dynamic workflow composition
+

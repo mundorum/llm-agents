@@ -1,6 +1,6 @@
 # Pub/Sub Multi-Agent System - Example Configurations
 
-**Note**: This deployment includes **phi3** (general purpose) and **biomistral** (medical/scientific) models.
+**Note**: This deployment uses **phi3** for all agents. phi3 is a capable general-purpose model suitable for most tasks.
 
 ## Example 1: Natural Language to SQL Pipeline (using phi3)
 
@@ -71,7 +71,7 @@ Patient report: {input}
 Extract all symptoms mentioned in the patient report.
 List them clearly and concisely.
 ```
-- **Model**: biomistral
+- **Model**: phi3
 - **Subscribe Topic**: START
 - **Publish Topic**: SYMPTOMS_EXTRACTED
 
@@ -89,7 +89,7 @@ Provide a preliminary medical assessment including:
 
 Note: This is for educational purposes only, not medical advice.
 ```
-- **Model**: biomistral
+- **Model**: phi3
 - **Subscribe Topic**: SYMPTOMS_EXTRACTED
 - **Publish Topic**: ASSESSMENT_COMPLETE
 
@@ -181,7 +181,7 @@ If not NEEDS_REVIEW, just respond "NO REVIEW NEEDED"
 
 ---
 
-## Example 5: Medical Diagnosis with Biomistral
+## Example 5: Medical Symptom Analysis (phi3 can handle basic medical tasks)
 
 ### Agent 1: Symptom Categorizer
 - **Title**: Symptom Categorizer  
@@ -198,7 +198,7 @@ Categorize these symptoms by body system:
 
 List each symptom under its appropriate category.
 ```
-- **Model**: biomistral
+- **Model**: phi3
 - **Subscribe Topic**: START
 - **Publish Topic**: SYMPTOMS_CATEGORIZED
 
@@ -216,7 +216,7 @@ Based on these symptoms, provide:
 
 Note: This is for educational purposes only.
 ```
-- **Model**: biomistral
+- **Model**: phi3
 - **Subscribe Topic**: SYMPTOMS_CATEGORIZED  
 - **Publish Topic**: DIAGNOSIS_COMPLETE
 
@@ -232,8 +232,7 @@ Note: This is for educational purposes only.
    - Both can be used together
 
 3. **Model Selection**:
-   - **phi3**: General purpose tasks - text analysis, SQL, summarization, classification
-   - **biomistral**: Medical and scientific tasks - diagnosis, research analysis, clinical reasoning
+   - **phi3**: Versatile general-purpose model suitable for all tasks in this system
 
 4. **Chain Design**:
    - Start simple with 2-3 agents
