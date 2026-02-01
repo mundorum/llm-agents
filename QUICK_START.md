@@ -1,23 +1,113 @@
-# Quick Start Guide - Enhanced Pub/Sub System
+## Save and Load Configurations
+
+### Saving Your Setup
+
+1. Configure data sources and agents
+2. Click **"Save Config"** button (top right)
+3. JSON file downloads: `pubsub-config-2026-02-01.json`
+
+**What gets saved:**
+- All data sources (labels + content)
+- All agents (complete setup)
+- User question
+- Timestamp
+
+### Loading a Configuration
+
+1. Click **"Load Config"** button (top right)
+2. Select a saved JSON file
+3. Everything is restored automatically!
+
+**Use cases:**
+- Save templates for common workflows
+- Share configurations with teammates
+- Version control your pipelines
+- Quick switch between different setups
+
+**Example workflow:**
+```bash
+# Save your SQL analysis pipeline
+→ Configure agents for SQL generation
+→ Click "Save Config"
+→ File: sql-analysis-pipeline.json
+
+# Later or on different computer:
+→ Click "Load Config"
+→ Select sql-analysis-pipeline.json
+→ Everything restored, ready to use!
+```
+
+See [CONFIGURATION_GUIDE.md](./CONFIGURATION_GUIDE.md) for details.
+
+## Case Insensitive Examples
+
+### Topics Are Case Insensitive
+
+```
+Agent 1:
+- Subscribe: "START"
+- Publish: "analyzed"
+
+Agent 2:
+- Subscribe: "ANALYZED"  ← Matches "analyzed" from Agent 1!
+- Publish: "Done"
+
+Agent 3:
+- Subscribe: "done"  ← Matches "Done" from Agent 2!
+```
+
+### Placeholders Are Case Insensitive
+
+```
+Prompt 1: "Question: {QUESTION}"
+Prompt 2: "Question: {question}"
+Prompt 3: "Question: {QuEsTiOn}"
+
+All three get the same user question!
+```
+
+### Data Sources Are Case Insensitive
+
+```
+Data Source Label: "MyData"
+
+These all work:
+- {MyData}
+- {mydata}
+- {MYDATA}
+- {myData}
+```# Quick Start Guide - Enhanced Pub/Sub System
 
 ## New Features Overview
 
-### 1. Dynamic Data Sources
-- **Replace** single Schema field with flexible data sources
-- **Add multiple** data sources using "Add Data Source" button
+### 1. Dynamic Data Sources (No Default Schema)
+- **Start fresh**: No default data sources loaded
+- **Add on demand**: Click "Add Data Source" to create
 - Each data source has:
   - **Label**: Reference name (e.g., "Schema", "Context", "Rules")
   - **Content**: Manual text input
   - **File Upload**: Optional .txt or .csv file upload
-- Use data source in prompts: `{Label}` (e.g., `{Schema}`, `{Context}`)
+- Use data source in prompts: `{Label}` **case insensitive** (e.g., `{schema}`, `{SCHEMA}`, `{Schema}` all work)
 
-### 2. Show Result Checkbox
+### 2. Case Insensitive References
+- **Placeholders**: `{question}`, `{QUESTION}`, `{Question}` all work
+- **Data sources**: `{schema}`, `{Schema}`, `{SCHEMA}` all match the same source
+- **Topics**: Subscribing to "start", "START", "Start" all match the same topic
+- **Benefit**: No more errors from capitalization mismatches!
+
+### 3. Save/Load Configuration
+- **Save Config**: Export entire setup as JSON file
+- **Load Config**: Import previously saved configurations
+- **Share workflows**: Send config files to teammates
+- **Version control**: Track configs in Git
+
+### 4. Show Result Checkbox
 - **No more FINAL topic** required
 - Each agent has a "Show result" checkbox
 - **Multiple agents** can show results
 - Results are **concatenated** in Final Result box with agent names as separators
 
-### 3. Optional Publish Topic
+### 5. Optional Publish Topic
 - Publish Topic field is now **optional**
 - Leave empty if agent shouldn't publish to bus
 - Useful for final agents that only display results
@@ -58,13 +148,14 @@ What are the top 10 customers by total order value?
 - Title: `SQL Generator`
 - Prompt:
 ```
-User wants to know: {question}
+User wants to know: {QUESTION}
 
 Database schema:
-{Schema}
+{schema}
 
 Generate a SQL query to answer this question.
 ```
+Note: Used `{QUESTION}` and `{schema}` in different cases - both work!
 - Model: `phi3`
 - Subscribe: `START`
 - Publish: `SQL_QUERY` *(optional - leave empty if not needed)*
@@ -232,25 +323,27 @@ Publish: (empty)
 
 ## Prompt Placeholder Reference
 
-| Placeholder | Contains | When to Use |
-|------------|----------|-------------|
-| `{question}` | User's input question | First agent, or any agent needing original question |
-| `{input}` | Message from subscribed topic | Middle/end agents in chain |
-| `{YourLabel}` | Content from data source | Any agent needing that data |
+| Placeholder | Contains | Case Sensitive? | When to Use |
+|------------|----------|-----------------|-------------|
+| `{question}` | User's input question | **NO** - `{QUESTION}`, `{Question}` work too | First agent, or any agent needing original question |
+| `{input}` | Message from subscribed topic | **NO** - `{INPUT}`, `{Input}` work too | Middle/end agents in chain |
+| `{YourLabel}` | Content from data source | **NO** - `{yourlabel}`, `{YOURLABEL}` work too | Any agent needing that data |
 
-### Example Using All Placeholders:
+### Example Using Mixed Cases:
 ```
-User asked: {question}
+User asked: {QUESTION}
 
-Previous analysis: {input}
+Previous analysis: {Input}
 
 Reference data:
-{Schema}
-{Rules}
-{Context}
+{schema}
+{RULES}
+{context}
 
 Generate final response considering all information above.
 ```
+
+All placeholders work regardless of capitalization!
 
 ## Tips and Best Practices
 
@@ -315,8 +408,19 @@ Both extraction and synthesis appear in Final Result!
 ## Troubleshooting
 
 **Q: Data source not replaced in prompt**
-- Check label matches exactly (case-sensitive)
-- Use curly braces: `{Label}` not `Label`
+- Check label exists in data sources
+- Case doesn't matter: `{Schema}`, `{schema}`, `{SCHEMA}` all work
+- Use curly braces: `{Label}` not just `Label`
+
+**Q: Topics not matching**
+- Topics are case insensitive now!
+- "START", "start", "Start" all match
+- Check for typos in topic names
+
+**Q: Lost my configuration**
+- Use Save Config regularly
+- Saved configs can be reloaded anytime
+- Consider version controlling config files
 
 **Q: Multiple results not showing**
 - Ensure "Show result" is checked for each agent

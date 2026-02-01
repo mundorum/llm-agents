@@ -56,23 +56,31 @@ class MessageBus:
         self.subscribers = {}
         self.messages = {}
     
+    def _normalize_topic(self, topic: str) -> str:
+        """Normalize topic to lowercase for case-insensitive matching"""
+        return topic.lower().strip()
+    
     def subscribe(self, topic: str, agent: Agent):
-        """Subscribe an agent to a topic"""
-        if topic not in self.subscribers:
-            self.subscribers[topic] = []
-        self.subscribers[topic].append(agent)
+        """Subscribe an agent to a topic (case insensitive)"""
+        normalized = self._normalize_topic(topic)
+        if normalized not in self.subscribers:
+            self.subscribers[normalized] = []
+        self.subscribers[normalized].append(agent)
     
     def publish(self, topic: str, content: str):
-        """Publish a message to a topic"""
-        self.messages[topic] = content
+        """Publish a message to a topic (case insensitive)"""
+        normalized = self._normalize_topic(topic)
+        self.messages[normalized] = content
     
     def get_message(self, topic: str) -> Optional[str]:
-        """Get message from a topic"""
-        return self.messages.get(topic)
+        """Get message from a topic (case insensitive)"""
+        normalized = self._normalize_topic(topic)
+        return self.messages.get(normalized)
     
     def get_subscribers(self, topic: str) -> List[Agent]:
-        """Get all subscribers for a topic"""
-        return self.subscribers.get(topic, [])
+        """Get all subscribers for a topic (case insensitive)"""
+        normalized = self._normalize_topic(topic)
+        return self.subscribers.get(normalized, [])
 
 # Stream event helper
 def create_event(event_type: str, **kwargs):
@@ -91,14 +99,21 @@ async def execute_agent(agent: Agent, input_content: str, data_sources: List[Dat
     # Start with the base prompt
     prompt_text = agent.prompt
     
-    # Replace standard placeholders
-    prompt_text = prompt_text.replace("{input}", input_content)
-    prompt_text = prompt_text.replace("{question}", user_question)
+    # Case-insensitive replacement helper
+    def replace_case_insensitive(text: str, placeholder: str, value: str) -> str:
+        """Replace placeholder in text, case insensitive"""
+        import re
+        pattern = re.compile(re.escape(placeholder), re.IGNORECASE)
+        return pattern.sub(value, text)
     
-    # Replace data source placeholders
+    # Replace standard placeholders (case insensitive)
+    prompt_text = replace_case_insensitive(prompt_text, "{input}", input_content)
+    prompt_text = replace_case_insensitive(prompt_text, "{question}", user_question)
+    
+    # Replace data source placeholders (case insensitive)
     for ds in data_sources:
         placeholder = "{" + ds.label + "}"
-        prompt_text = prompt_text.replace(placeholder, ds.content)
+        prompt_text = replace_case_insensitive(prompt_text, placeholder, ds.content)
     
     # Invoke LLM
     result = llm.invoke(prompt_text)
