@@ -91,11 +91,16 @@ These all work:
 
 ### 2. Case Insensitive References
 - **Placeholders**: `{question}`, `{QUESTION}`, `{Question}` all work
-- **Data sources**: `{schema}`, `{Schema}`, `{SCHEMA}` all match the same source
+- **Data sources**: `{schema}`, `{Schema}`, `{SCHEMA}` all match the same source  
 - **Topics**: Subscribing to "start", "START", "Start" all match the same topic
 - **Benefit**: No more errors from capitalization mismatches!
 
-### 3. Save/Load Configuration
+### 3. Three Specialized Models
+- **phi3**: General-purpose tasks (3.8B params)
+- **MedAIBase/MedGemma1.5:4b**: Medical/healthcare (4B params)
+- **deepseek-coder:1.3b**: Code generation and analysis (1.3B params)
+
+### 4. Save/Load Configuration
 - **Save Config**: Export entire setup as JSON file
 - **Load Config**: Import previously saved configurations
 - **Share workflows**: Send config files to teammates
@@ -215,7 +220,7 @@ Previous conditions: Hypertension, Diabetes Type 2
 Current medications: Metformin, Lisinopril
 ```
 
-**Agent Prompt:**
+**Agent Prompt (using MedGemma):**
 ```
 Patient history:
 {History}
@@ -228,6 +233,7 @@ Clinical guidelines:
 
 Based on all available information, provide preliminary assessment.
 ```
+- **Model**: MedAIBase/MedGemma1.5:4b
 
 ### Multi-Document Analysis
 
@@ -250,6 +256,34 @@ Q3: {Report3}
 
 Identify trends and key changes across quarters.
 ```
+
+### Code Analysis with DeepSeek Coder
+
+**Data Source: CodeFile**
+- Upload: buggy_function.py
+
+**User Question**: "Find and fix bugs in this code"
+
+**Agent 1: Bug Detector**
+```
+Analyze this code for bugs and issues:
+{CodeFile}
+
+List all bugs found.
+```
+- **Model**: deepseek-coder:1.3b
+
+**Agent 2: Code Fixer**
+```
+Fix these bugs:
+{input}
+
+Original code:
+{CodeFile}
+
+Provide corrected code.
+```
+- **Model**: deepseek-coder:1.3b
 
 ## Using File Uploads
 

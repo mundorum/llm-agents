@@ -31,7 +31,7 @@ EXPOSE 7860
 ENV OLLAMA_HOST=0.0.0.0:11434
 ENV PYTHONUNBUFFERED=1
 
-# Create startup script - only phi3 and MedGemma for free tier
+# Create startup script - only phi3 and biomistral for free tier
 RUN echo '#!/bin/bash\n\
 set -e\n\
 \n\
@@ -47,6 +47,9 @@ ollama pull phi3\n\
 \n\
 echo "Pulling MedGemma model..."\n\
 ollama pull MedAIBase/MedGemma1.5:4b\n\
+\n\
+echo "Pulling DeepSeek Coder model..."\n\
+ollama pull deepseek-coder:1.3b\n\
 \n\
 echo "Models ready! Starting FastAPI server..."\n\
 exec uvicorn server:app --host 0.0.0.0 --port 7860\n\

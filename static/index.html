@@ -26,7 +26,8 @@
 
           const models = [
             "phi3",
-            "MedAIBase/MedGemma1.5:4b"
+            "MedAIBase/MedGemma1.5:4b",
+            "deepseek-coder:1.3b"
           ];
 
           const addLog = (message, type = 'info') => {
@@ -356,21 +357,18 @@
                           <p className="text-gray-500 text-center py-8">No data sources configured. Click "Add Data Source" to start.</p>
                         ) : (
                           dataSources.map((ds) => (
-                            <div key={ds.id} className="border border-gray-200 rounded-lg p-3 space-y-2 bg-blue-50">
-                              <div className="flex justify-between items-start gap-2">
-                                <div className="flex-1">
-                                  <label className="block text-xs font-medium text-gray-600 mb-1">Label (use as {`{${ds.label}}`} - case insensitive)</label>
-                                  <input
-                                    type="text"
-                                    value={ds.label}
-                                    onChange={(e) => updateDataSource(ds.id, 'label', e.target.value)}
-                                    className="w-full p-2 border border-gray-300 rounded text-sm font-semibold focus:ring-2 focus:ring-blue-500"
-                                    placeholder="e.g., Schema, Context, Data"
-                                  />
-                                </div>
+                            <div key={ds.id} className="border border-gray-200 rounded-lg p-4 space-y-3 bg-blue-50">
+                              <div className="flex justify-between items-start">
+                                <input
+                                  type="text"
+                                  value={ds.label}
+                                  onChange={(e) => updateDataSource(ds.id, 'label', e.target.value)}
+                                  className="text-lg font-semibold border-b-2 border-transparent hover:border-blue-300 focus:border-blue-500 outline-none bg-transparent"
+                                  placeholder="Data Source Label"
+                                />
                                 <button
                                   onClick={() => removeDataSource(ds.id)}
-                                  className="text-red-500 hover:text-red-700 mt-6"
+                                  className="text-red-500 hover:text-red-700"
                                 >
                                   <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />

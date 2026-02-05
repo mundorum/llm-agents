@@ -1,8 +1,8 @@
 # Pub/Sub Multi-Agent System - Example Configurations
 
-**Note**: This deployment includes **phi3** (general purpose) and **MedAIBase/MedGemma1.5:4b** (medical/scientific) models.
+**Note**: This deployment includes **phi3** (general purpose), **MedAIBase/MedGemma1.5:4b** (medical/healthcare), and **deepseek-coder:1.3b** (coding) models.
 
-**Important**: Use `{question}` in prompts to access the user's question, `{schema}` for database schema, and `{input}` for messages from subscribed topics.
+**Important**: Use `{question}` in prompts to access the user's question, `{schema}` for database schema, and `{input}` for messages from subscribed topics (all case insensitive).
 
 ## Example 1: Natural Language to SQL Pipeline (using phi3)
 
@@ -103,7 +103,54 @@ Note: This is for educational purposes only, not medical advice.
 
 ---
 
-## Example 3: Research Paper Analysis (using phi3)
+## Example 3: Code Review and Debugging (Using DeepSeek Coder)
+
+**User Question**: "Review this Python function for bugs"
+
+**Data Source:**
+- Label: `Code`
+- Content:
+```python
+def calculate_average(numbers):
+    total = 0
+    for num in numbers:
+        total += num
+    return total / len(numbers)
+```
+
+### Agent 1: Bug Detector
+- **Title**: Bug Detector
+- **Prompt**:
+```
+Review this code for bugs:
+
+{Code}
+
+Identify any bugs, edge cases, or potential issues.
+```
+- **Model**: deepseek-coder:1.3b
+- **Subscribe Topic**: START
+- **Publish Topic**: BUGS_FOUND
+
+### Agent 2: Code Fixer
+- **Title**: Code Fixer
+- **Prompt**:
+```
+Based on these identified issues:
+{input}
+
+Original code:
+{Code}
+
+Provide the corrected code with fixes for all issues.
+```
+- **Model**: deepseek-coder:1.3b
+- **Subscribe Topic**: BUGS_FOUND
+- **Publish Topic**: FINAL
+
+---
+
+## Example 4: Research Paper Analysis
 
 ### Agent 1: Abstract Analyzer
 - **Title**: Abstract Analyzer
@@ -151,7 +198,7 @@ Generate a comprehensive summary of the paper suitable for a literature review.
 
 ---
 
-## Example 4: Content Moderation Pipeline (using phi3)
+## Example 5: Content Moderation Pipeline (using phi3)
 
 ### Agent 1: Content Classifier
 - **Title**: Content Classifier
@@ -242,7 +289,7 @@ Note: This is for educational purposes only.
 
 3. **Model Selection**:
    - **phi3**: Versatile general-purpose model - text analysis, SQL, reasoning, classification
-   - **MedAIBase/MedGemma1.5:4b**: Medical and scientific tasks - diagnosis, clinical reasoning, biomedical analysis
+   - **cniongolo/biomistral**: Medical and scientific tasks - diagnosis, clinical reasoning, biomedical analysis
 
 4. **Final Results**:
    - Publish to topic "FINAL" to display results in the Final Result box
