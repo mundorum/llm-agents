@@ -42,7 +42,7 @@ Can you explain what is:
 
 Answer:
 ```
-- **Model**: cniongolo/biomistral
+- **Model**: MedAIBase/MedGemma1.5:4b
 - **Subscribe Topic**: SHORT_ANSWER
 - **Publish Topic**:
 - **Show result in Final Result box** [x]

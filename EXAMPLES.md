@@ -1,6 +1,6 @@
 # Pub/Sub Multi-Agent System - Example Configurations
 
-**Note**: This deployment includes **phi3** (general purpose) and **cniongolo/biomistral** (medical/scientific) models.
+**Note**: This deployment includes **phi3** (general purpose) and **MedAIBase/MedGemma1.5:4b** (medical/scientific) models.
 
 **Important**: Use `{question}` in prompts to access the user's question, `{schema}` for database schema, and `{input}` for messages from subscribed topics.
 
@@ -64,7 +64,7 @@ If invalid, return "INVALID: " followed by the corrected query.
 
 ---
 
-## Example 2: Medical Symptom Analysis (Using BioMistral)
+## Example 2: Medical Symptom Analysis (Using MedGemma)
 
 **User Question**: "Patient has fever, cough, and shortness of breath for 3 days"
 
@@ -77,7 +77,7 @@ Patient report: {question}
 Extract all symptoms mentioned in the patient report.
 List them clearly and concisely.
 ```
-- **Model**: cniongolo/biomistral
+- **Model**: MedAIBase/MedGemma1.5:4b
 - **Subscribe Topic**: START
 - **Publish Topic**: SYMPTOMS_EXTRACTED
 
@@ -95,7 +95,7 @@ Provide a preliminary medical assessment including:
 
 Note: This is for educational purposes only, not medical advice.
 ```
-- **Model**: cniongolo/biomistral
+- **Model**: MedAIBase/MedGemma1.5:4b
 - **Subscribe Topic**: SYMPTOMS_EXTRACTED
 - **Publish Topic**: FINAL
 - **Subscribe Topic**: SYMPTOMS_EXTRACTED
@@ -242,7 +242,7 @@ Note: This is for educational purposes only.
 
 3. **Model Selection**:
    - **phi3**: Versatile general-purpose model - text analysis, SQL, reasoning, classification
-   - **cniongolo/biomistral**: Medical and scientific tasks - diagnosis, clinical reasoning, biomedical analysis
+   - **MedAIBase/MedGemma1.5:4b**: Medical and scientific tasks - diagnosis, clinical reasoning, biomedical analysis
 
 4. **Final Results**:
    - Publish to topic "FINAL" to display results in the Final Result box

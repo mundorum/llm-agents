@@ -25,7 +25,7 @@ This system allows you to create and orchestrate multiple AI agents that communi
 
 - 🔄 **Dynamic Agent Creation**: Add/remove agents on the fly
 - 📡 **Pub/Sub Architecture**: Event-driven agent orchestration
-- 🤖 **Multiple Models**: Support for phi3, llama3.2, gemma2, mistral, and biomistral
+- 🤖 **Multiple Models**: Support for phi3, llama3.2, gemma2, mistral, and MedGemma
 - 🎯 **Topic-Based Routing**: Agents communicate through named topics
 - 📋 **Real-Time Logging**: Watch the message flow through the bus
 - ⚙️ **Customizable Prompts**: Each agent has its own prompt template
@@ -76,18 +76,18 @@ Final result displayed to user
 - Publish: `SQL_VALIDATED`
 - Prompt: Validate and optimize the SQL query
 
-## Example Use Case: Medical Analysis (with BioMistral)
+## Example Use Case: Medical Analysis (with MedGemma)
 
 **Agent 1: Symptom Analyzer**
 - Subscribe: `START`
 - Publish: `SYMPTOMS_ANALYZED`
-- Model: `biomistral:7b-chat`
+- Model: `MedGemma1.5:4b-chat`
 - Prompt: Analyze medical symptoms from input
 
 **Agent 2: Diagnosis Suggester**
 - Subscribe: `SYMPTOMS_ANALYZED`
 - Publish: `DIAGNOSIS_SUGGESTED`
-- Model: `biomistral:7b-chat`
+- Model: `MedGemma1.5:4b-chat`
 - Prompt: Suggest possible diagnoses based on symptoms
 
 ## Supported Models
@@ -95,7 +95,7 @@ Final result displayed to user
 This deployment includes two models optimized for different tasks:
 
 - **phi3**: General-purpose model (3.8B parameters) - Great for text analysis, SQL generation, summarization, reasoning
-- **cniongolo/biomistral**: Medical/scientific domain model - Specialized for healthcare and biomedical tasks
+- **MedAIBase/MedGemma1.5:4b**: Medical/scientific domain model - Specialized for healthcare and biomedical tasks
 
 These models provide a good balance between general and specialized capabilities.
 

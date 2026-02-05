@@ -398,7 +398,7 @@ merge_configs("pipeline-a.json", "pipeline-b.json", "merged-pipeline.json")
 ### Issue: Agents not working after load
 
 **Cause**: Model might not be available  
-**Solution**: Check agent "model" field matches available models (phi3, cniongolo/biomistral)
+**Solution**: Check agent "model" field matches available models (phi3, MedAIBase/MedGemma1.5:4b)
 
 ### Issue: Topics not matching after load
 
