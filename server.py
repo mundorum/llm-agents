@@ -178,66 +178,49 @@ def process_ner(text: str, model_name: str) -> tuple[str, List[Dict]]:
         return json.dumps({"error": error_msg}), []
 
 # Execute agent
-async def execute_agent(agent: Agent, input_content: str, data_sources: List[DataSource], user_question: str) -> tuple[str, Optional[List[Dict]]]:
-    """Execute a single agent with the given input. Returns (result, entities) where entities is for NER models."""
+async def execute_agent(agent: Agent, input_content: str, data_sources: List[DataSource], user_question: str) -> tuple[str, Optional[List[Dict]], Optional[str]]:
+    """Execute a single agent with the given input. Returns (result, entities, analyzed_text) where entities is for NER models."""
+    
+    # Case-insensitive replacement helper
+    def replace_case_insensitive(text: str, placeholder: str, value: str) -> str:
+        """Replace placeholder in text, case insensitive"""
+        pattern = re.compile(re.escape(placeholder), re.IGNORECASE)
+        return pattern.sub(value, text)
+    
+    # Start with the agent's prompt template
+    prompt_text = agent.prompt if agent.prompt else ""
+    
+    # Replace standard placeholders (case insensitive)
+    prompt_text = replace_case_insensitive(prompt_text, "{input}", input_content)
+    prompt_text = replace_case_insensitive(prompt_text, "{question}", user_question)
+    
+    # Replace data source placeholders (case insensitive)
+    for ds in data_sources:
+        placeholder = "{" + ds.label + "}"
+        prompt_text = replace_case_insensitive(prompt_text, placeholder, ds.content)
     
     # Check if this is an NER model
     if is_ner_model(agent.model):
-        # For NER models, use transformers pipeline
-        # The input_content should be the text to analyze
+        # For NER models, the rendered prompt IS the text to analyze
+        text_to_analyze = prompt_text
         
-        # First, try to extract text from prompt if it has placeholders
-        text_to_analyze = input_content
-        
-        # If agent has a prompt, resolve placeholders to get the actual text
-        if agent.prompt:
-            prompt_text = agent.prompt
-            
-            # Case-insensitive replacement helper
-            def replace_case_insensitive(text: str, placeholder: str, value: str) -> str:
-                pattern = re.compile(re.escape(placeholder), re.IGNORECASE)
-                return pattern.sub(value, text)
-            
-            # Replace placeholders
-            prompt_text = replace_case_insensitive(prompt_text, "{input}", input_content)
-            prompt_text = replace_case_insensitive(prompt_text, "{question}", user_question)
-            
-            for ds in data_sources:
-                placeholder = "{" + ds.label + "}"
-                prompt_text = replace_case_insensitive(prompt_text, placeholder, ds.content)
-            
-            text_to_analyze = prompt_text
+        # If prompt is empty, use input content directly
+        if not text_to_analyze.strip():
+            text_to_analyze = input_content
         
         # Process with NER pipeline
         json_result, entities = process_ner(text_to_analyze, agent.model)
         
-        return json_result, entities
+        # Return JSON result, entities, and the text that was analyzed
+        return json_result, entities, text_to_analyze
     else:
         # Regular LLM processing
         llm = get_llm(agent.model)
         
-        # Start with the base prompt
-        prompt_text = agent.prompt
-        
-        # Case-insensitive replacement helper
-        def replace_case_insensitive(text: str, placeholder: str, value: str) -> str:
-            """Replace placeholder in text, case insensitive"""
-            pattern = re.compile(re.escape(placeholder), re.IGNORECASE)
-            return pattern.sub(value, text)
-        
-        # Replace standard placeholders (case insensitive)
-        prompt_text = replace_case_insensitive(prompt_text, "{input}", input_content)
-        prompt_text = replace_case_insensitive(prompt_text, "{question}", user_question)
-        
-        # Replace data source placeholders (case insensitive)
-        for ds in data_sources:
-            placeholder = "{" + ds.label + "}"
-            prompt_text = replace_case_insensitive(prompt_text, placeholder, ds.content)
-        
-        # Invoke LLM
+        # Invoke LLM with the rendered prompt
         result = llm.invoke(prompt_text)
         
-        return (result if isinstance(result, str) else str(result)), None
+        return (result if isinstance(result, str) else str(result)), None, None
 
 # Main execution pipeline
 async def execute_pipeline(request: ExecutionRequest) -> AsyncGenerator[str, None]:
@@ -291,7 +274,7 @@ async def execute_pipeline(request: ExecutionRequest) -> AsyncGenerator[str, Non
                     
                     # Execute agent
                     try:
-                        result, entities = await execute_agent(agent, message_content, request.data_sources, request.user_question)
+                        result, entities, analyzed_text = await execute_agent(agent, message_content, request.data_sources, request.user_question)
                         yield create_event("agent_output", content=result)
                         
                         # If agent wants to show result, send it to frontend
@@ -299,25 +282,8 @@ async def execute_pipeline(request: ExecutionRequest) -> AsyncGenerator[str, Non
                             yield create_event("show_result", agent=agent.title, content=result)
                             
                             # If this is an NER agent with entities, also send formatted NER result
-                            if entities and is_ner_model(agent.model):
-                                # Get the original text that was analyzed
-                                text_to_analyze = message_content
-                                if agent.prompt:
-                                    prompt_text = agent.prompt
-                                    # Resolve placeholders to get actual text
-                                    def replace_ci(text: str, placeholder: str, value: str) -> str:
-                                        import re
-                                        pattern = re.compile(re.escape(placeholder), re.IGNORECASE)
-                                        return pattern.sub(value, text)
-                                    
-                                    prompt_text = replace_ci(prompt_text, "{input}", message_content)
-                                    prompt_text = replace_ci(prompt_text, "{question}", request.user_question)
-                                    for ds in request.data_sources:
-                                        placeholder = "{" + ds.label + "}"
-                                        prompt_text = replace_ci(prompt_text, placeholder, ds.content)
-                                    text_to_analyze = prompt_text
-                                
-                                formatted_text = format_ner_result(text_to_analyze, entities)
+                            if entities and is_ner_model(agent.model) and analyzed_text:
+                                formatted_text = format_ner_result(analyzed_text, entities)
                                 yield create_event("ner_result", agent=agent.title, formatted_text=formatted_text)
                         
                         # Publish result to agent's publish topic (if specified)

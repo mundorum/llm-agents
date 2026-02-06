@@ -65,30 +65,84 @@ entities = ner_pipeline("Patient has diabetes")
 
 ## How NER Agents Work
 
-### Different from Regular Agents
+### Processing Flow
 
-**Regular LLM Agents** (phi3, MedGemma, DeepSeek):
-- Use Ollama for inference
-- Process prompts with placeholders
-- Generate text responses
-- Use `{input}`, `{question}`, `{DataSource}` placeholders
-- Temperature-based sampling
+NER agents work the same way as LLM agents regarding prompt processing, but differ in what they do with the rendered prompt:
 
-**NER Agents** (Clinical NER, Anatomy NER):
-- Use HuggingFace Transformers
-- Process text directly through NER pipeline
-- Extract structured entity data
-- Support same placeholders as LLM agents
-- Deterministic entity extraction
-- Output JSON + formatted text
+**1. Prompt Rendering (Same as LLM agents)**:
+```
+Agent Prompt: "Patient information: {PatientNote}"
+
+Rendered: "Patient information: Patient has diabetes and takes metformin"
+```
+
+**2. Processing Difference**:
+
+**LLM Agents**:
+- Rendered prompt → Send to Ollama → Generate response
+
+**NER Agents**:
+- Rendered prompt → **IS the text to analyze** → Extract entities
+
+### Example
+
+**Agent Configuration**:
+```
+Title: Clinical Entity Extractor
+Model: samrawal/bert-base-uncased_clinical-ner
+Prompt: Clinical note:
+{PatientNote}
+
+Extract entities from the note above.
+```
+
+**What happens**:
+1. System renders prompt → Replaces `{PatientNote}` with actual text
+2. Rendered text: "Clinical note:\nPatient has diabetes\n\nExtract entities from the note above."
+3. NER processes **entire rendered text** (not just the data source)
+4. Entities found: "diabetes" as PROBLEM
+
+**Key Point**: The prompt template itself becomes part of the analyzed text!
 
 ### Special Behavior
 
-1. **Automatic Processing**: No prompt template needed - just feed text via bus
-2. **Dual Output**: 
+1. **Unified Prompt System**: NER and LLM agents use the same prompt rendering
+2. **Text Analysis**: The rendered prompt is the text NER analyzes
+3. **Dual Output**: 
    - JSON result (for chaining to other agents)
    - Formatted display (for human reading)
-3. **Dedicated Display**: NER Result box shows entities inline with text
+4. **Dedicated Display**: NER Result box shows entities inline with text
+
+### Design Philosophy
+
+**Why NER agents use rendered prompts as analysis text:**
+
+1. **Consistency**: All agents render prompts the same way
+2. **Flexibility**: Can combine multiple data sources in prompt
+3. **Context**: Can add instructions or context around the text
+4. **Composability**: Text from previous agents can be analyzed
+
+**Example Use Cases**:
+
+```
+Use Case 1: Direct data source
+Prompt: {PatientNote}
+→ Analyzes just the patient note
+
+Use Case 2: With context
+Prompt: Medical History: {History}
+Current Symptoms: {Symptoms}
+→ Analyzes both sections with labels
+
+Use Case 3: From previous agent
+Prompt: {input}
+→ Analyzes output from previous agent
+
+Use Case 4: Combined
+Prompt: Patient: {question}
+Previous Analysis: {input}
+→ Analyzes both user question and previous results
+```
 
 ## Using NER Agents
 
@@ -98,22 +152,22 @@ entities = ner_pipeline("Patient has diabetes")
 ```
 Title: Clinical Entity Extractor
 Model: samrawal/bert-base-uncased_clinical-ner
-Prompt: {PatientNote}  ← Optional: resolve placeholders
+Prompt: {PatientNote}
 Subscribe Topic: TEXT_TO_ANALYZE
 Publish Topic: ENTITIES_FOUND
 ☑ Show result in Final Result box
 ```
 
 **What happens**:
-1. Agent receives text from `TEXT_TO_ANALYZE` topic
-2. Resolves placeholders in prompt (if any) to get text to analyze
-3. Runs transformers NER pipeline on the text
+1. Agent receives message from `TEXT_TO_ANALYZE` topic
+2. Renders prompt: `{PatientNote}` → actual patient note text
+3. Runs NER pipeline on the rendered text
 4. Extracts entities automatically
 5. Publishes JSON to `ENTITIES_FOUND` topic
 6. Shows JSON in Final Result box
 7. Shows formatted text in NER Result box
 
-**Note**: On first run, the model will be downloaded from HuggingFace (~250MB). Subsequent runs use cached model.
+**Important**: The entire rendered prompt is analyzed, not just individual placeholders.
 
 ### Output Format
 
@@ -312,7 +366,38 @@ Could show count of each entity type found.
 - Physical examination
 - Anatomical descriptions
 
-### 2. Combining NER with Other Agents
+### 2. Crafting Effective Prompts
+
+**Simple (Direct Analysis)**:
+```
+Prompt: {PatientNote}
+```
+Analyzes just the patient note.
+
+**With Structure**:
+```
+Prompt: Chief Complaint: {Complaint}
+Medical History: {History}
+Current Medications: {Medications}
+```
+Analyzes all sections with clear labels.
+
+**With Context**:
+```
+Prompt: Patient Case Summary:
+{input}
+
+The above text contains medical information.
+```
+Adds context (though NER will analyze the entire text).
+
+**From Previous Agent**:
+```
+Prompt: {input}
+```
+Analyzes output from previous agent in chain.
+
+### 3. Combining NER with Other Agents
 
 **Pattern**: Extract → Analyze → Report
 ```
@@ -320,36 +405,29 @@ NER Agent → Regular LLM → Medical LLM
 ```
 
 **Example**:
-1. NER extracts entities
-2. phi3 categorizes and structures
+1. NER extracts entities from clinical note
+2. phi3 categorizes entities by type
 3. MedGemma generates clinical assessment
 
-### 3. Data Source Configuration
+### 4. Understanding What Gets Analyzed
 
-**Option A: Use Data Source**
-```
-Data Source Label: PatientNote
-Content: [clinical text]
+**Remember**: The ENTIRE rendered prompt is analyzed.
 
-NER Agent Prompt: {PatientNote}
+**Example**:
 ```
-
-**Option B: Use Message Bus**
-```
-Previous Agent publishes clinical text
-NER Agent receives via subscription
+Prompt: Patient has {condition} and takes {medication}.
 ```
 
-### 4. Output Handling
+If `{condition}` = "diabetes" and `{medication}` = "metformin":
 
-**For Human Review**:
-- ☑ Check "Show result"
-- Review in NER Result box
+**Rendered text analyzed**:
+```
+Patient has diabetes and takes metformin.
+```
 
-**For Further Processing**:
-- Set Publish Topic
-- Chain to analysis agents
-- Use JSON output
+**Entities found**: "diabetes" (PROBLEM), "metformin" (TREATMENT)
+
+**The sentence structure matters!** NER sees the full context.
 
 ## Limitations
 

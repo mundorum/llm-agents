@@ -56,59 +56,88 @@ def get_ner_pipeline(model_name: str):
 
 ## How NER Processing Works
 
+### Unified Prompt Processing
+
+**Key Change**: NER agents now use the same prompt rendering system as LLM agents.
+
+**Before (old approach)**:
+- NER agents had special prompt handling
+- Complex logic to extract "text to analyze"
+- Different behavior from LLM agents
+
+**Now (current approach)**:
+- NER and LLM agents render prompts identically
+- The rendered prompt IS the text to analyze for NER
+- Consistent behavior across agent types
+
 ### Step-by-Step Flow
 
-1. **Agent Receives Message**:
-   - Text arrives via message bus
-   - From subscribed topic
-
-2. **Placeholder Resolution**:
-   - If agent has prompt: `{PatientNote}`
-   - Resolves to actual text from data source
-   - Supports `{input}`, `{question}`, `{DataSource}` placeholders
-
-3. **NER Pipeline Execution**:
-   ```python
-   ner_pipeline = get_ner_pipeline(agent.model)
-   entities = ner_pipeline(text)
-   ```
-
-4. **Entity Processing**:
-   - Extracts: text, entity_type, start, end, score
-   - Converts to JSON format
-   - Creates formatted display text
-
-5. **Dual Output**:
-   - JSON → Final Result box (for chaining)
-   - Formatted → NER Result box (for viewing)
-
-### Entity Format
-
-**Raw Pipeline Output**:
+**Step 1: Prompt Rendering** (Same for all agents):
 ```python
-[
-    {
-        'word': 'diabetes',
-        'entity_group': 'PROBLEM',
-        'start': 45,
-        'end': 53,
-        'score': 0.9987
-    }
-]
+# Agent prompt template
+prompt_template = "Patient: {PatientNote}\nHistory: {MedicalHistory}"
+
+# Replace placeholders
+rendered = prompt_template
+rendered = rendered.replace("{PatientNote}", "Has diabetes")
+rendered = rendered.replace("{MedicalHistory}", "Hypertension since 2020")
+
+# Result
+rendered = "Patient: Has diabetes\nHistory: Hypertension since 2020"
 ```
 
-**Converted to Standard Format**:
+**Step 2: Agent Type Detection**:
 ```python
-[
-    {
-        'text': 'diabetes',
-        'entity_type': 'PROBLEM',
-        'start': 45,
-        'end': 53,
-        'score': 0.9987
-    }
-]
+if is_ner_model(agent.model):
+    # NER path
+    text_to_analyze = rendered_prompt
+    entities = ner_pipeline(text_to_analyze)
+else:
+    # LLM path
+    response = ollama.invoke(rendered_prompt)
 ```
+
+**Step 3: NER Processing**:
+```python
+# The ENTIRE rendered prompt goes to NER
+ner_pipeline = get_ner_pipeline(agent.model)
+entities = ner_pipeline(rendered_prompt)
+
+# Example output:
+# [
+#   {"word": "diabetes", "entity_group": "PROBLEM", ...},
+#   {"word": "Hypertension", "entity_group": "PROBLEM", ...}
+# ]
+```
+
+**Step 4: Output Formatting**:
+- JSON for chaining: `[{"text": "diabetes", "entity_type": "PROBLEM", ...}]`
+- Formatted for display: `Patient: Has [diabetes:PROBLEM]\nHistory: [Hypertension:PROBLEM] since 2020`
+
+### Example Comparison
+
+**LLM Agent**:
+```
+Prompt: "Analyze this patient: {PatientNote}"
+Rendered: "Analyze this patient: Has diabetes mellitus"
+Action: Send to Ollama → Generate analysis
+Output: "The patient has type 2 diabetes..."
+```
+
+**NER Agent (with same prompt)**:
+```
+Prompt: "Analyze this patient: {PatientNote}"
+Rendered: "Analyze this patient: Has diabetes mellitus"
+Action: Run NER on entire rendered text
+Output: 
+  - "diabetes mellitus" → PROBLEM
+  - (might also detect "patient" as contextual term)
+```
+
+**Key Insight**: The prompt template becomes part of what NER analyzes. This allows for:
+1. Adding context: "Clinical Note: {text}"
+2. Combining sources: "{Symptoms} Previous: {History}"
+3. Preserving structure: Labels and formatting are analyzed too
 
 ### Formatting for Display
 
