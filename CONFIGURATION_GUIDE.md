@@ -13,11 +13,32 @@ The Pub/Sub Multi-Agent System now supports saving and loading complete configur
 ### How to Save
 
 1. Configure your data sources and agents
-2. Click the **"Save Config"** button in the top-right header
-3. A JSON file will download automatically with the name pattern:
+2. **(Optional)** Check "☑ Save results" to include execution results
+3. Click the **"Save Config"** button in the top-right header
+4. A JSON file will download automatically with the name pattern:
    ```
    pubsub-config-YYYY-MM-DD.json
    ```
+
+### Save Results Checkbox
+
+The **"☑ Save results"** checkbox allows you to include execution results in the saved configuration.
+
+**When checked**, the config includes:
+- All configuration data (agents, data sources)
+- Final Result box content
+- NER Result box content
+- Execution Log content
+
+**When unchecked** (default):
+- Only configuration data is saved
+- No results or logs
+
+**Use cases for saving results**:
+- Document successful executions
+- Share complete analysis with team
+- Archive results with configuration
+- Review past executions later
 
 ### What Gets Saved
 
@@ -32,9 +53,14 @@ The configuration file includes:
   - Model selection
   - Subscribe/Publish topics
   - Show result checkbox state
+- **Results** (if "Save results" checked):
+  - Final Result box content
+  - NER Result box content
+  - Execution Log content
 
 ### Example Configuration File
 
+**Without Results**:
 ```json
 {
   "version": "1.0",
@@ -44,22 +70,34 @@ The configuration file includes:
     {
       "label": "Schema",
       "content": "Tables:\n- customers (id, name, email)\n- orders (id, customer_id, total)"
-    },
-    {
-      "label": "Rules",
-      "content": "Always use LEFT JOIN for optional relationships"
     }
   ],
   "agents": [
     {
       "title": "SQL Generator",
-      "prompt": "Generate SQL for: {question}\nSchema: {schema}\nRules: {rules}",
+      "prompt": "Generate SQL for: {question}\nSchema: {schema}",
       "model": "phi3",
       "subscribeTopic": "START",
       "publishTopic": "SQL_GENERATED",
       "showResult": true
     }
   ]
+}
+```
+
+**With Results** (when "Save results" is checked):
+```json
+{
+  "version": "1.0",
+  "timestamp": "2026-02-01T10:30:00.000Z",
+  "userQuestion": "Extract medical entities from patient note",
+  "dataSources": [...],
+  "agents": [...],
+  "results": {
+    "finalResult": "--- Entity Extractor ---\n[{\"text\": \"diabetes\", \"entity_type\": \"PROBLEM\"}]",
+    "nerResult": "Patient has [diabetes:PROBLEM] and takes [metformin:TREATMENT]",
+    "executionLog": "[10:30:00] ℹ️ Starting...\n[10:30:05] ✅ Complete"
+  }
 }
 ```
 
@@ -80,8 +118,12 @@ The configuration file includes:
 
 - **Current config is replaced**: All existing data sources and agents are removed
 - **New IDs assigned**: Loaded items get new unique IDs
-- **Logs cleared**: Execution log is reset
-- **Results cleared**: Final result box is cleared
+- **Results restored** (if saved with results):
+  - Final Result box populated
+  - NER Result box populated
+  - Execution Log populated
+- **Empty boxes** (if no results saved):
+  - All result boxes cleared
 - **Validation**: File is checked for proper format before loading
 
 ### Error Handling
@@ -398,7 +440,7 @@ merge_configs("pipeline-a.json", "pipeline-b.json", "merged-pipeline.json")
 ### Issue: Agents not working after load
 
 **Cause**: Model might not be available  
-**Solution**: Check agent "model" field matches available models (phi3, MedAIBase/MedGemma1.5:4b)
+**Solution**: Check agent "model" field matches available models (phi3, cniongolo/biomistral)
 
 ### Issue: Topics not matching after load
 

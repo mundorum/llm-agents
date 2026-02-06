@@ -10,6 +10,7 @@ import json
 import asyncio
 from pathlib import Path
 import os
+import re
 
 app = FastAPI(title="Pub/Sub Multi-Agent System")
 
@@ -91,34 +92,89 @@ def create_event(event_type: str, **kwargs):
 def get_llm(model_name: str):
     return Ollama(model=model_name, temperature=0.1)
 
+# Check if model is NER model
+def is_ner_model(model_name: str) -> bool:
+    """Check if the model is an NER model"""
+    ner_models = [
+        "samrawal/bert-base-uncased_clinical-ner",
+        "OpenMed/OpenMed-NER-AnatomyDetect-BioPatient-108M"
+    ]
+    return model_name in ner_models
+
+# Format NER output for display
+def format_ner_result(text: str, entities: List[Dict]) -> str:
+    """Format NER entities for human-readable display"""
+    if not entities:
+        return text
+    
+    # Sort entities by start position
+    sorted_entities = sorted(entities, key=lambda x: x['start'])
+    
+    result = []
+    last_end = 0
+    
+    for entity in sorted_entities:
+        # Add text before entity
+        result.append(text[last_end:entity['start']])
+        # Add entity with label
+        result.append(f"[{text[entity['start']:entity['end']]}:{entity['entity_type']}]")
+        last_end = entity['end']
+    
+    # Add remaining text
+    result.append(text[last_end:])
+    
+    return ''.join(result)
+
 # Execute agent
-async def execute_agent(agent: Agent, input_content: str, data_sources: List[DataSource], user_question: str) -> str:
-    """Execute a single agent with the given input"""
+async def execute_agent(agent: Agent, input_content: str, data_sources: List[DataSource], user_question: str) -> tuple[str, Optional[List[Dict]]]:
+    """Execute a single agent with the given input. Returns (result, entities) where entities is for NER models."""
     llm = get_llm(agent.model)
     
-    # Start with the base prompt
-    prompt_text = agent.prompt
-    
-    # Case-insensitive replacement helper
-    def replace_case_insensitive(text: str, placeholder: str, value: str) -> str:
-        """Replace placeholder in text, case insensitive"""
-        import re
-        pattern = re.compile(re.escape(placeholder), re.IGNORECASE)
-        return pattern.sub(value, text)
-    
-    # Replace standard placeholders (case insensitive)
-    prompt_text = replace_case_insensitive(prompt_text, "{input}", input_content)
-    prompt_text = replace_case_insensitive(prompt_text, "{question}", user_question)
-    
-    # Replace data source placeholders (case insensitive)
-    for ds in data_sources:
-        placeholder = "{" + ds.label + "}"
-        prompt_text = replace_case_insensitive(prompt_text, placeholder, ds.content)
-    
-    # Invoke LLM
-    result = llm.invoke(prompt_text)
-    
-    return result if isinstance(result, str) else str(result)
+    # Check if this is an NER model
+    if is_ner_model(agent.model):
+        # For NER models, perform entity recognition
+        # The input should be the text to analyze
+        prompt_text = f"Extract named entities from the following text. Return results as JSON with format: [{{'text': '...', 'entity_type': '...', 'start': int, 'end': int}}]\n\nText: {input_content}"
+        
+        result = llm.invoke(prompt_text)
+        result_str = result if isinstance(result, str) else str(result)
+        
+        # Try to parse JSON result
+        try:
+            # Extract JSON from response (might have extra text)
+            json_match = re.search(r'\[.*\]', result_str, re.DOTALL)
+            if json_match:
+                entities = json.loads(json_match.group())
+                # Return both JSON and entities for NER formatting
+                return result_str, entities
+            else:
+                return result_str, None
+        except:
+            return result_str, None
+    else:
+        # Regular LLM processing
+        # Start with the base prompt
+        prompt_text = agent.prompt
+        
+        # Case-insensitive replacement helper
+        def replace_case_insensitive(text: str, placeholder: str, value: str) -> str:
+            """Replace placeholder in text, case insensitive"""
+            pattern = re.compile(re.escape(placeholder), re.IGNORECASE)
+            return pattern.sub(value, text)
+        
+        # Replace standard placeholders (case insensitive)
+        prompt_text = replace_case_insensitive(prompt_text, "{input}", input_content)
+        prompt_text = replace_case_insensitive(prompt_text, "{question}", user_question)
+        
+        # Replace data source placeholders (case insensitive)
+        for ds in data_sources:
+            placeholder = "{" + ds.label + "}"
+            prompt_text = replace_case_insensitive(prompt_text, placeholder, ds.content)
+        
+        # Invoke LLM
+        result = llm.invoke(prompt_text)
+        
+        return (result if isinstance(result, str) else str(result)), None
 
 # Main execution pipeline
 async def execute_pipeline(request: ExecutionRequest) -> AsyncGenerator[str, None]:
@@ -172,12 +228,17 @@ async def execute_pipeline(request: ExecutionRequest) -> AsyncGenerator[str, Non
                     
                     # Execute agent
                     try:
-                        result = await execute_agent(agent, message_content, request.data_sources, request.user_question)
+                        result, entities = await execute_agent(agent, message_content, request.data_sources, request.user_question)
                         yield create_event("agent_output", content=result)
                         
                         # If agent wants to show result, send it to frontend
                         if agent.show_result:
                             yield create_event("show_result", agent=agent.title, content=result)
+                            
+                            # If this is an NER agent with entities, also send formatted NER result
+                            if entities and is_ner_model(agent.model):
+                                formatted_text = format_ner_result(message_content, entities)
+                                yield create_event("ner_result", agent=agent.title, formatted_text=formatted_text)
                         
                         # Publish result to agent's publish topic (if specified)
                         if agent.publish_topic:

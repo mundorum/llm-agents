@@ -25,10 +25,12 @@ This system allows you to create and orchestrate multiple AI agents that communi
 
 - 🔄 **Dynamic Agent Creation**: Add/remove agents on the fly
 - 📡 **Pub/Sub Architecture**: Event-driven agent orchestration
-- 🤖 **Multiple Models**: Support for phi3, llama3.2, gemma2, mistral, and biomistral
+- 🤖 **Multiple Models**: Support for general, medical, coding, and NER models
 - 🎯 **Topic-Based Routing**: Agents communicate through named topics
 - 📋 **Real-Time Logging**: Watch the message flow through the bus
 - ⚙️ **Customizable Prompts**: Each agent has its own prompt template
+- 🏷️ **Named Entity Recognition**: Dedicated NER agents with formatted output display
+- 💾 **Save/Load with Results**: Save configurations including execution results and logs
 
 ## How It Works
 
@@ -92,13 +94,15 @@ Final result displayed to user
 
 ## Supported Models
 
-This deployment includes three specialized models:
+This deployment includes five specialized models:
 
 - **phi3**: General-purpose model (3.8B parameters) - Great for text analysis, SQL generation, summarization, reasoning, and general tasks
 - **MedAIBase/MedGemma1.5:4b**: Medical/healthcare model (4B parameters) - Specialized for clinical reasoning, medical documentation, and healthcare-related tasks
 - **deepseek-coder:1.3b**: Code generation model (1.3B parameters) - Optimized for programming, code analysis, debugging, and technical documentation
+- **samrawal/bert-base-uncased_clinical-ner**: Clinical NER model - Extracts medical entities (diseases, symptoms, medications) from clinical text
+- **OpenMed/OpenMed-NER-AnatomyDetect-BioPatient-108M**: Anatomy NER model (108M parameters) - Detects anatomical entities and patient-related information
 
-These models provide specialized capabilities for medical, coding, and general-purpose tasks.
+These models provide specialized capabilities for medical, coding, NER, and general-purpose tasks.
 
 ## Architecture
 

@@ -20,14 +20,18 @@
           const [dataSources, setDataSources] = useState([]);
           const [userQuestion, setUserQuestion] = useState('');
           const [finalResult, setFinalResult] = useState('');
+          const [nerResult, setNerResult] = useState('');
           const [logs, setLogs] = useState('');
           const [isExecuting, setIsExecuting] = useState(false);
+          const [saveResults, setSaveResults] = useState(false);
           const fileInputRef = useRef(null);
 
           const models = [
             "phi3",
             "MedAIBase/MedGemma1.5:4b",
-            "deepseek-coder:1.3b"
+            "deepseek-coder:1.3b",
+            "samrawal/bert-base-uncased_clinical-ner",
+            "OpenMed/OpenMed-NER-AnatomyDetect-BioPatient-108M"
           ];
 
           const addLog = (message, type = 'info') => {
@@ -116,6 +120,15 @@
               }))
             };
 
+            // Add results if checkbox is checked
+            if (saveResults) {
+              config.results = {
+                finalResult: finalResult,
+                nerResult: nerResult,
+                executionLog: logs
+              };
+            }
+
             const blob = new Blob([JSON.stringify(config, null, 2)], { type: 'application/json' });
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
@@ -126,7 +139,7 @@
             document.body.removeChild(a);
             URL.revokeObjectURL(url);
             
-            addLog('Configuration saved successfully', 'success');
+            addLog('Configuration saved successfully' + (saveResults ? ' (with results)' : ''), 'success');
           };
 
           const loadConfiguration = (event) => {
@@ -166,9 +179,18 @@
                 }));
                 setAgents(loadedAgents);
 
-                setLogs('');
-                setFinalResult('');
-                addLog(`Configuration loaded: ${loadedDataSources.length} data sources, ${loadedAgents.length} agents`, 'success');
+                // Load results if they exist
+                if (config.results) {
+                  setFinalResult(config.results.finalResult || '');
+                  setNerResult(config.results.nerResult || '');
+                  setLogs(config.results.executionLog || '');
+                  addLog(`Configuration loaded: ${loadedDataSources.length} data sources, ${loadedAgents.length} agents (with saved results)`, 'success');
+                } else {
+                  setLogs('');
+                  setFinalResult('');
+                  setNerResult('');
+                  addLog(`Configuration loaded: ${loadedDataSources.length} data sources, ${loadedAgents.length} agents`, 'success');
+                }
                 
               } catch (error) {
                 addLog(`Failed to load configuration: ${error.message}`, 'error');
@@ -186,6 +208,7 @@
             setIsExecuting(true);
             setLogs('');
             setFinalResult('');
+            setNerResult('');
             
             addLog('Initializing Pub/Sub Agent System...', 'info');
             addLog(`Total agents configured: ${agents.length}`, 'info');
@@ -257,6 +280,11 @@
                           const separator = prev ? '\n\n--- ' + data.agent + ' ---\n\n' : '--- ' + data.agent + ' ---\n\n';
                           return prev + separator + data.content;
                         });
+                      } else if (data.type === 'ner_result') {
+                        setNerResult(prev => {
+                          const separator = prev ? '\n\n--- ' + data.agent + ' ---\n\n' : '--- ' + data.agent + ' ---\n\n';
+                          return prev + separator + data.formatted_text;
+                        });
                       } else if (data.type === 'no_subscribers') {
                         addLog(`No subscribers for topic "${data.topic}"`, 'error');
                       } else if (data.type === 'execution_complete') {
@@ -292,7 +320,19 @@
                     </div>
                     
                     {/* Save/Load Buttons */}
-                    <div className="flex gap-2">
+                    <div className="flex gap-2 items-center">
+                      <div className="flex items-center gap-2 mr-2">
+                        <input
+                          type="checkbox"
+                          id="saveResults"
+                          checked={saveResults}
+                          onChange={(e) => setSaveResults(e.target.checked)}
+                          className="w-4 h-4 text-green-600 focus:ring-green-500 border-gray-300 rounded"
+                        />
+                        <label htmlFor="saveResults" className="text-sm font-medium text-gray-700">
+                          Save results
+                        </label>
+                      </div>
                       <button
                         onClick={saveConfiguration}
                         disabled={agents.length === 0 && dataSources.length === 0}
@@ -532,6 +572,18 @@
 
                   {/* Right Column - Logs and Results */}
                   <div className="space-y-4">
+                    {/* NER Result */}
+                    <div className="bg-white rounded-lg shadow p-4">
+                      <label className="block text-sm font-semibold text-gray-700 mb-2">
+                        🏷️ NER Result
+                      </label>
+                      <div
+                        className="w-full h-48 p-3 border border-gray-300 rounded-lg text-sm bg-yellow-50 overflow-auto whitespace-pre-wrap font-mono"
+                      >
+                        {nerResult || "Named Entity Recognition results will appear here..."}
+                      </div>
+                    </div>
+
                     {/* Final Result */}
                     <div className="bg-white rounded-lg shadow p-4">
                       <label className="block text-sm font-semibold text-gray-700 mb-2">
@@ -553,7 +605,7 @@
                       <textarea
                         value={logs}
                         readOnly
-                        className="w-full h-[calc(100vh-500px)] p-3 border border-gray-300 rounded-lg font-mono text-xs bg-gray-50 focus:outline-none overflow-auto"
+                        className="w-full h-[calc(100vh-800px)] p-3 border border-gray-300 rounded-lg font-mono text-xs bg-gray-50 focus:outline-none overflow-auto"
                         placeholder="Execution logs will appear here when you run the pipeline..."
                       />
                     </div>
