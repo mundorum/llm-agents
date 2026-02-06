@@ -12,6 +12,14 @@ from pathlib import Path
 import os
 import re
 
+# Import transformers for NER
+try:
+    from transformers import pipeline
+    TRANSFORMERS_AVAILABLE = True
+except ImportError:
+    TRANSFORMERS_AVAILABLE = False
+    print("Warning: transformers not available, NER models will not work")
+
 app = FastAPI(title="Pub/Sub Multi-Agent System")
 
 # Enable CORS
@@ -92,6 +100,23 @@ def create_event(event_type: str, **kwargs):
 def get_llm(model_name: str):
     return Ollama(model=model_name, temperature=0.1)
 
+# NER pipeline cache
+_ner_pipelines = {}
+
+def get_ner_pipeline(model_name: str):
+    """Get or create NER pipeline for the specified model"""
+    if not TRANSFORMERS_AVAILABLE:
+        raise RuntimeError("transformers package not available")
+    
+    if model_name not in _ner_pipelines:
+        print(f"Loading NER model: {model_name}")
+        _ner_pipelines[model_name] = pipeline(
+            "ner",
+            model=model_name,
+            aggregation_strategy="simple"
+        )
+    return _ner_pipelines[model_name]
+
 # Check if model is NER model
 def is_ner_model(model_name: str) -> bool:
     """Check if the model is an NER model"""
@@ -107,52 +132,90 @@ def format_ner_result(text: str, entities: List[Dict]) -> str:
     if not entities:
         return text
     
-    # Sort entities by start position
-    sorted_entities = sorted(entities, key=lambda x: x['start'])
+    # Sort entities by start position in reverse to avoid index issues
+    sorted_entities = sorted(entities, key=lambda x: x['start'], reverse=True)
     
-    result = []
-    last_end = 0
-    
+    result = text
     for entity in sorted_entities:
-        # Add text before entity
-        result.append(text[last_end:entity['start']])
-        # Add entity with label
-        result.append(f"[{text[entity['start']:entity['end']]}:{entity['entity_type']}]")
-        last_end = entity['end']
+        start = entity['start']
+        end = entity['end']
+        entity_type = entity['entity_group']
+        original_text = text[start:end]
+        
+        # Replace entity with labeled version
+        labeled = f"[{original_text}:{entity_type}]"
+        result = result[:start] + labeled + result[end:]
     
-    # Add remaining text
-    result.append(text[last_end:])
-    
-    return ''.join(result)
+    return result
+
+# Process NER with transformers pipeline
+def process_ner(text: str, model_name: str) -> tuple[str, List[Dict]]:
+    """Process text with NER pipeline and return JSON + formatted entities"""
+    try:
+        ner_pipeline = get_ner_pipeline(model_name)
+        
+        # Run NER
+        entities = ner_pipeline(text)
+        
+        # Convert to our format
+        formatted_entities = []
+        for entity in entities:
+            formatted_entities.append({
+                "text": entity['word'],
+                "entity_type": entity['entity_group'],
+                "start": entity['start'],
+                "end": entity['end'],
+                "score": entity.get('score', 0.0)
+            })
+        
+        # Create JSON output
+        json_output = json.dumps(formatted_entities, indent=2)
+        
+        return json_output, formatted_entities
+        
+    except Exception as e:
+        error_msg = f"NER processing failed: {str(e)}"
+        return json.dumps({"error": error_msg}), []
 
 # Execute agent
 async def execute_agent(agent: Agent, input_content: str, data_sources: List[DataSource], user_question: str) -> tuple[str, Optional[List[Dict]]]:
     """Execute a single agent with the given input. Returns (result, entities) where entities is for NER models."""
-    llm = get_llm(agent.model)
     
     # Check if this is an NER model
     if is_ner_model(agent.model):
-        # For NER models, perform entity recognition
-        # The input should be the text to analyze
-        prompt_text = f"Extract named entities from the following text. Return results as JSON with format: [{{'text': '...', 'entity_type': '...', 'start': int, 'end': int}}]\n\nText: {input_content}"
+        # For NER models, use transformers pipeline
+        # The input_content should be the text to analyze
         
-        result = llm.invoke(prompt_text)
-        result_str = result if isinstance(result, str) else str(result)
+        # First, try to extract text from prompt if it has placeholders
+        text_to_analyze = input_content
         
-        # Try to parse JSON result
-        try:
-            # Extract JSON from response (might have extra text)
-            json_match = re.search(r'\[.*\]', result_str, re.DOTALL)
-            if json_match:
-                entities = json.loads(json_match.group())
-                # Return both JSON and entities for NER formatting
-                return result_str, entities
-            else:
-                return result_str, None
-        except:
-            return result_str, None
+        # If agent has a prompt, resolve placeholders to get the actual text
+        if agent.prompt:
+            prompt_text = agent.prompt
+            
+            # Case-insensitive replacement helper
+            def replace_case_insensitive(text: str, placeholder: str, value: str) -> str:
+                pattern = re.compile(re.escape(placeholder), re.IGNORECASE)
+                return pattern.sub(value, text)
+            
+            # Replace placeholders
+            prompt_text = replace_case_insensitive(prompt_text, "{input}", input_content)
+            prompt_text = replace_case_insensitive(prompt_text, "{question}", user_question)
+            
+            for ds in data_sources:
+                placeholder = "{" + ds.label + "}"
+                prompt_text = replace_case_insensitive(prompt_text, placeholder, ds.content)
+            
+            text_to_analyze = prompt_text
+        
+        # Process with NER pipeline
+        json_result, entities = process_ner(text_to_analyze, agent.model)
+        
+        return json_result, entities
     else:
         # Regular LLM processing
+        llm = get_llm(agent.model)
+        
         # Start with the base prompt
         prompt_text = agent.prompt
         
@@ -237,7 +300,24 @@ async def execute_pipeline(request: ExecutionRequest) -> AsyncGenerator[str, Non
                             
                             # If this is an NER agent with entities, also send formatted NER result
                             if entities and is_ner_model(agent.model):
-                                formatted_text = format_ner_result(message_content, entities)
+                                # Get the original text that was analyzed
+                                text_to_analyze = message_content
+                                if agent.prompt:
+                                    prompt_text = agent.prompt
+                                    # Resolve placeholders to get actual text
+                                    def replace_ci(text: str, placeholder: str, value: str) -> str:
+                                        import re
+                                        pattern = re.compile(re.escape(placeholder), re.IGNORECASE)
+                                        return pattern.sub(value, text)
+                                    
+                                    prompt_text = replace_ci(prompt_text, "{input}", message_content)
+                                    prompt_text = replace_ci(prompt_text, "{question}", request.user_question)
+                                    for ds in request.data_sources:
+                                        placeholder = "{" + ds.label + "}"
+                                        prompt_text = replace_ci(prompt_text, placeholder, ds.content)
+                                    text_to_analyze = prompt_text
+                                
+                                formatted_text = format_ner_result(text_to_analyze, entities)
                                 yield create_event("ner_result", agent=agent.title, formatted_text=formatted_text)
                         
                         # Publish result to agent's publish topic (if specified)

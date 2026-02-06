@@ -51,11 +51,7 @@ ollama pull MedAIBase/MedGemma1.5:4b\n\
 echo "Pulling DeepSeek Coder model..."\n\
 ollama pull deepseek-coder:1.3b\n\
 \n\
-echo "Pulling Clinical NER model..."\n\
-ollama pull samrawal/bert-base-uncased_clinical-ner\n\
-\n\
-echo "Pulling Anatomy NER model..."\n\
-ollama pull OpenMed/OpenMed-NER-AnatomyDetect-BioPatient-108M\n\
+echo "NER models will be downloaded via transformers on first use"\n\
 \n\
 echo "Models ready! Starting FastAPI server..."\n\
 exec uvicorn server:app --host 0.0.0.0 --port 7860\n\

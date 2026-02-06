@@ -2,7 +2,30 @@
 
 ## Overview
 
-The Pub/Sub Multi-Agent System now includes specialized NER (Named Entity Recognition) agents that can extract medical entities from text. These agents work differently from regular LLM agents and have dedicated output displays.
+The Pub/Sub Multi-Agent System now includes specialized NER (Named Entity Recognition) agents powered by HuggingFace Transformers. These agents use pre-trained BERT models to extract medical entities from text and work differently from regular LLM agents.
+
+## Technical Implementation
+
+NER agents use the HuggingFace `transformers` library:
+
+```python
+from transformers import pipeline
+
+ner_pipeline = pipeline(
+    "ner",
+    model="samrawal/bert-base-uncased_clinical-ner",
+    aggregation_strategy="simple"
+)
+
+# Process text
+entities = ner_pipeline("Patient has diabetes")
+```
+
+**Key differences from LLM agents**:
+- Use transformers pipelines, not Ollama
+- Models are downloaded on first use from HuggingFace
+- Processing is deterministic (no temperature/sampling)
+- Faster inference than LLM-based extraction
 
 ## Available NER Models
 
@@ -44,16 +67,20 @@ The Pub/Sub Multi-Agent System now includes specialized NER (Named Entity Recogn
 
 ### Different from Regular Agents
 
-**Regular LLM Agents**:
+**Regular LLM Agents** (phi3, MedGemma, DeepSeek):
+- Use Ollama for inference
 - Process prompts with placeholders
 - Generate text responses
 - Use `{input}`, `{question}`, `{DataSource}` placeholders
+- Temperature-based sampling
 
-**NER Agents**:
-- Receive text through the message bus
-- Extract named entities automatically
-- Output JSON with entity information
-- Display formatted results in NER Result box
+**NER Agents** (Clinical NER, Anatomy NER):
+- Use HuggingFace Transformers
+- Process text directly through NER pipeline
+- Extract structured entity data
+- Support same placeholders as LLM agents
+- Deterministic entity extraction
+- Output JSON + formatted text
 
 ### Special Behavior
 
@@ -71,6 +98,7 @@ The Pub/Sub Multi-Agent System now includes specialized NER (Named Entity Recogn
 ```
 Title: Clinical Entity Extractor
 Model: samrawal/bert-base-uncased_clinical-ner
+Prompt: {PatientNote}  ← Optional: resolve placeholders
 Subscribe Topic: TEXT_TO_ANALYZE
 Publish Topic: ENTITIES_FOUND
 ☑ Show result in Final Result box
@@ -78,10 +106,14 @@ Publish Topic: ENTITIES_FOUND
 
 **What happens**:
 1. Agent receives text from `TEXT_TO_ANALYZE` topic
-2. Extracts entities automatically
-3. Publishes JSON to `ENTITIES_FOUND` topic
-4. Shows JSON in Final Result box
-5. Shows formatted text in NER Result box
+2. Resolves placeholders in prompt (if any) to get text to analyze
+3. Runs transformers NER pipeline on the text
+4. Extracts entities automatically
+5. Publishes JSON to `ENTITIES_FOUND` topic
+6. Shows JSON in Final Result box
+7. Shows formatted text in NER Result box
+
+**Note**: On first run, the model will be downloaded from HuggingFace (~250MB). Subsequent runs use cached model.
 
 ### Output Format
 
@@ -92,13 +124,15 @@ Publish Topic: ENTITIES_FOUND
     "text": "diabetes",
     "entity_type": "PROBLEM",
     "start": 45,
-    "end": 53
+    "end": 53,
+    "score": 0.9987
   },
   {
     "text": "metformin",
     "entity_type": "TREATMENT",
     "start": 78,
-    "end": 87
+    "end": 87,
+    "score": 0.9923
   }
 ]
 ```
@@ -107,6 +141,8 @@ Publish Topic: ENTITIES_FOUND
 ```
 Patient reports history of [diabetes:PROBLEM] and is taking [metformin:TREATMENT].
 ```
+
+**Note**: The `score` field (0.0-1.0) indicates the model's confidence in the entity classification.
 
 ## Example Workflows
 
