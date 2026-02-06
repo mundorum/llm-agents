@@ -157,18 +157,18 @@ def process_ner(text: str, model_name: str) -> tuple[str, List[Dict]]:
         # Run NER
         entities = ner_pipeline(text)
         
-        # Convert to our format
+        # Convert to our format with proper type conversion
         formatted_entities = []
         for entity in entities:
             formatted_entities.append({
-                "text": entity['word'],
-                "entity_type": entity['entity_group'],
-                "start": entity['start'],
-                "end": entity['end'],
-                "score": entity.get('score', 0.0)
+                "text": str(entity['word']),
+                "entity_type": str(entity['entity_group']),
+                "start": int(entity['start']),
+                "end": int(entity['end']),
+                "score": float(entity.get('score', 0.0))  # Convert numpy float32 to Python float
             })
         
-        # Create JSON output
+        # Create JSON output with proper serialization
         json_output = json.dumps(formatted_entities, indent=2)
         
         return json_output, formatted_entities
