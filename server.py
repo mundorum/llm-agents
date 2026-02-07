@@ -40,6 +40,7 @@ app.mount("/static", StaticFiles(directory=static_dir), name="static")
 class DataSource(BaseModel):
     label: str
     content: str
+    subscribe_topic: Optional[str] = None
 
 class Agent(BaseModel):
     title: str
@@ -58,11 +59,13 @@ class ExecutionRequest(BaseModel):
 class MessageBus:
     def __init__(self):
         self.subscribers: Dict[str, List[Agent]] = {}
+        self.datasource_subscribers: Dict[str, List[DataSource]] = {}
         self.messages: Dict[str, str] = {}
         
     def reset(self):
         """Reset the bus for a new execution"""
         self.subscribers = {}
+        self.datasource_subscribers = {}
         self.messages = {}
     
     def _normalize_topic(self, topic: str) -> str:
@@ -75,6 +78,13 @@ class MessageBus:
         if normalized not in self.subscribers:
             self.subscribers[normalized] = []
         self.subscribers[normalized].append(agent)
+    
+    def subscribe_datasource(self, topic: str, datasource: DataSource):
+        """Subscribe a data source to a topic (case insensitive)"""
+        normalized = self._normalize_topic(topic)
+        if normalized not in self.datasource_subscribers:
+            self.datasource_subscribers[normalized] = []
+        self.datasource_subscribers[normalized].append(datasource)
     
     def publish(self, topic: str, content: str):
         """Publish a message to a topic (case insensitive)"""
@@ -90,6 +100,11 @@ class MessageBus:
         """Get all subscribers for a topic (case insensitive)"""
         normalized = self._normalize_topic(topic)
         return self.subscribers.get(normalized, [])
+    
+    def get_datasource_subscribers(self, topic: str) -> List[DataSource]:
+        """Get all data source subscribers for a topic (case insensitive)"""
+        normalized = self._normalize_topic(topic)
+        return self.datasource_subscribers.get(normalized, [])
 
 # Stream event helper
 def create_event(event_type: str, **kwargs):
@@ -139,7 +154,7 @@ def format_ner_result(text: str, entities: List[Dict]) -> str:
     for entity in sorted_entities:
         start = entity['start']
         end = entity['end']
-        entity_type = entity['entity_type']
+        entity_type = entity['entity_group']
         original_text = text[start:end]
         
         # Replace entity with labeled version
@@ -238,6 +253,12 @@ async def execute_pipeline(request: ExecutionRequest) -> AsyncGenerator[str, Non
                 bus.subscribe(agent.subscribe_topic, agent)
                 yield create_event("agent_subscribed", agent=agent.title, topic=agent.subscribe_topic)
         
+        # Subscribe data sources to their topics
+        for datasource in request.data_sources:
+            if datasource.subscribe_topic:
+                bus.subscribe_datasource(datasource.subscribe_topic, datasource)
+                yield create_event("datasource_subscribed", datasource=datasource.label, topic=datasource.subscribe_topic)
+        
         # Publish START message
         start_message = request.user_question if request.user_question else "System initialized"
         bus.publish("START", start_message)
@@ -259,14 +280,24 @@ async def execute_pipeline(request: ExecutionRequest) -> AsyncGenerator[str, Non
             
             for topic in topics_to_process:
                 subscribers = bus.get_subscribers(topic)
+                datasource_subscribers = bus.get_datasource_subscribers(topic)
                 
-                if not subscribers:
+                if not subscribers and not datasource_subscribers:
                     yield create_event("no_subscribers", topic=topic)
                     processed_topics.add(topic)
                     continue
                 
                 message_content = bus.get_message(topic)
                 
+                # Update data sources that subscribe to this topic
+                for datasource in datasource_subscribers:
+                    datasource.content = message_content
+                    yield create_event("datasource_updated", 
+                                     datasource=datasource.label, 
+                                     topic=topic,
+                                     content=message_content)
+                
+                # Process agents that subscribe to this topic
                 for agent in subscribers:
                     yield create_event("agent_triggered", agent=agent.title, topic=topic)
                     yield create_event("agent_processing", agent=agent.title)

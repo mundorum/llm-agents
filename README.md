@@ -1,5 +1,5 @@
 ---
-title: Pub/Sub Multi-Agent System
+title: (New) Pub/Sub Multi-Agent System
 emoji: 📡
 colorFrom: purple
 colorTo: pink
@@ -31,6 +31,7 @@ This system allows you to create and orchestrate multiple AI agents that communi
 - ⚙️ **Customizable Prompts**: Each agent has its own prompt template
 - 🏷️ **Named Entity Recognition**: Dedicated NER agents with formatted output display
 - 💾 **Save/Load with Results**: Save configurations including execution results and logs
+- 📊 **Subscribable Data Sources**: Data sources can subscribe to topics and update dynamically during execution
 
 ## How It Works
 

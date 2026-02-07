@@ -67,7 +67,8 @@
             const newDataSource = {
               id: Date.now(),
               label: `Data${dataSources.length + 1}`,
-              content: ''
+              content: '',
+              subscribeTopic: ''
             };
             setDataSources([...dataSources, newDataSource]);
           };
@@ -108,7 +109,8 @@
               userQuestion,
               dataSources: dataSources.map(ds => ({
                 label: ds.label,
-                content: ds.content
+                content: ds.content,
+                subscribeTopic: ds.subscribeTopic || ''
               })),
               agents: agents.map(a => ({
                 title: a.title,
@@ -163,7 +165,8 @@
                 const loadedDataSources = config.dataSources.map(ds => ({
                   id: Date.now() + Math.random(),
                   label: ds.label,
-                  content: ds.content
+                  content: ds.content,
+                  subscribeTopic: ds.subscribeTopic || ''
                 }));
                 setDataSources(loadedDataSources);
 
@@ -226,7 +229,8 @@
                 body: JSON.stringify({
                   data_sources: dataSources.map(ds => ({
                     label: ds.label,
-                    content: ds.content
+                    content: ds.content,
+                    subscribe_topic: ds.subscribeTopic || null
                   })),
                   user_question: userQuestion,
                   agents: agents.map(a => ({
@@ -263,6 +267,14 @@
                         addLog('Bus initialized', 'bus');
                       } else if (data.type === 'agent_subscribed') {
                         addLog(`Agent "${data.agent}" subscribed to topic "${data.topic}"`, 'bus');
+                      } else if (data.type === 'datasource_subscribed') {
+                        addLog(`Data source "${data.datasource}" subscribed to topic "${data.topic}"`, 'bus');
+                      } else if (data.type === 'datasource_updated') {
+                        addLog(`Data source "${data.datasource}" updated with message from "${data.topic}"`, 'bus');
+                        // Update the data source in state
+                        setDataSources(prev => prev.map(ds => 
+                          ds.label === data.datasource ? { ...ds, content: data.content } : ds
+                        ));
                       } else if (data.type === 'message_published') {
                         addLog(`Published to "${data.topic}": ${data.content.substring(0, 100)}${data.content.length > 100 ? '...' : ''}`, 'bus');
                       } else if (data.type === 'agent_triggered') {
@@ -422,7 +434,18 @@
                                   value={ds.content}
                                   onChange={(e) => updateDataSource(ds.id, 'content', e.target.value)}
                                   className="w-full h-24 p-2 border border-gray-300 rounded text-sm font-mono focus:ring-2 focus:ring-blue-500"
-                                  placeholder="Enter content or upload file below..."
+                                  placeholder="Enter content, upload file, or receive from bus..."
+                                />
+                              </div>
+
+                              <div>
+                                <label className="block text-xs font-medium text-gray-600 mb-1">Subscribe Topic (optional, case insensitive)</label>
+                                <input
+                                  type="text"
+                                  value={ds.subscribeTopic}
+                                  onChange={(e) => updateDataSource(ds.id, 'subscribeTopic', e.target.value)}
+                                  className="w-full p-2 border border-gray-300 rounded text-sm focus:ring-2 focus:ring-blue-500"
+                                  placeholder="e.g., PROCESSED_DATA - updates content from bus"
                                 />
                               </div>
 
