@@ -31,7 +31,7 @@ EXPOSE 7860
 ENV OLLAMA_HOST=0.0.0.0:11434
 ENV PYTHONUNBUFFERED=1
 
-# Create startup script - only phi3 and biomistral for free tier
+# Create startup script - only phi4-mini and biomistral for free tier
 RUN echo '#!/bin/bash\n\
 set -e\n\
 \n\
@@ -42,8 +42,8 @@ OLLAMA_PID=$!\n\
 echo "Waiting for Ollama to be ready..."\n\
 sleep 10\n\
 \n\
-echo "Pulling phi3 model..."\n\
-ollama pull phi3\n\
+echo "Pulling phi4-mini model..."\n\
+ollama pull phi4-mini\n\
 \n\
 echo "Pulling MedGemma model..."\n\
 ollama pull MedAIBase/MedGemma1.5:4b\n\

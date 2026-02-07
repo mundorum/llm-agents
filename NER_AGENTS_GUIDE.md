@@ -224,7 +224,7 @@ ECG shows ST elevation. Troponin levels elevated at 0.5 ng/mL.
 
 **Agent 2: Entity Summarizer**
 - Title: `Summarize Findings`
-- Model: `phi3`
+- Model: `phi4-mini`
 - Subscribe: `CLINICAL_ENTITIES`
 - Publish: *(empty)*
 - Prompt:
@@ -304,7 +304,7 @@ No evidence of [mediastinal:ANATOMY] lymphadenopathy.
 - ☑ Show result
 
 **Agent 2: Entity Categorization**
-- Model: `phi3`
+- Model: `phi4-mini`
 - Subscribe: `ENTITIES`
 - Publish: `CATEGORIZED`
 - Prompt:
@@ -406,7 +406,7 @@ NER Agent → Regular LLM → Medical LLM
 
 **Example**:
 1. NER extracts entities from clinical note
-2. phi3 categorizes entities by type
+2. phi4-mini categorizes entities by type
 3. MedGemma generates clinical assessment
 
 ### 4. Understanding What Gets Analyzed

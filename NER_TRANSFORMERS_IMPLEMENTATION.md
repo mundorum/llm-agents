@@ -11,7 +11,7 @@ NER (Named Entity Recognition) agents are now implemented using HuggingFace Tran
 The system now supports two types of models:
 
 **1. LLM Models (via Ollama)**:
-- phi3
+- phi4-mini
 - MedAIBase/MedGemma1.5:4b
 - deepseek-coder:1.3b
 
@@ -223,7 +223,7 @@ Models cached at:
 - Much faster with GPU acceleration
 
 **LLM Models** (Ollama):
-- phi3: ~2-5s per prompt
+- phi4-mini: ~2-5s per prompt
 - MedGemma: ~3-7s per prompt
 - DeepSeek: ~1-3s per prompt
 
@@ -291,7 +291,7 @@ Errors are:
 **With Both Models Loaded**: ~850MB RAM
 
 **Plus LLM Models (Ollama)**:
-- phi3: ~4GB RAM
+- phi4-mini: ~4GB RAM
 - MedGemma: ~5GB RAM
 - DeepSeek: ~2GB RAM
 

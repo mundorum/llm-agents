@@ -76,7 +76,7 @@ The configuration file includes:
     {
       "title": "SQL Generator",
       "prompt": "Generate SQL for: {question}\nSchema: {schema}",
-      "model": "phi3",
+      "model": "phi4-mini",
       "subscribeTopic": "START",
       "publishTopic": "SQL_GENERATED",
       "showResult": true
@@ -351,7 +351,7 @@ config = {
         {
             "title": "SQL Generator",
             "prompt": "...",
-            "model": "phi3",
+            "model": "phi4-mini",
             "subscribeTopic": "START",
             "publishTopic": "SQL",
             "showResult": True
@@ -440,7 +440,7 @@ merge_configs("pipeline-a.json", "pipeline-b.json", "merged-pipeline.json")
 ### Issue: Agents not working after load
 
 **Cause**: Model might not be available  
-**Solution**: Check agent "model" field matches available models (phi3, cniongolo/biomistral)
+**Solution**: Check agent "model" field matches available models (phi4-mini, cniongolo/biomistral)
 
 ### Issue: Topics not matching after load
 

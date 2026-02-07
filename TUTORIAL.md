@@ -28,7 +28,7 @@ Briefly answer the question:
 
 Answer:
 ```
-- **Model**: phi3
+- **Model**: phi4-mini
 - **Subscribe Topic**: START
 - **Publish Topic**: SHORT_ANSWER
 - **Show result in Final Result box** [x]

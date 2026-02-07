@@ -27,7 +27,7 @@
           const fileInputRef = useRef(null);
 
           const models = [
-            "phi3",
+            "phi4-mini",
             "MedAIBase/MedGemma1.5:4b",
             "deepseek-coder:1.3b",
             "samrawal/bert-base-uncased_clinical-ner",
@@ -45,7 +45,7 @@
               id: Date.now(),
               title: `Agent ${agents.length + 1}`,
               prompt: '',
-              model: 'phi3',
+              model: 'phi4-mini',
               subscribeTopic: '',
               publishTopic: '',
               showResult: false

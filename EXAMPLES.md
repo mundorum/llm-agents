@@ -1,10 +1,10 @@
 # Pub/Sub Multi-Agent System - Example Configurations
 
-**Note**: This deployment includes **phi3** (general purpose), **MedAIBase/MedGemma1.5:4b** (medical/healthcare), and **deepseek-coder:1.3b** (coding) models.
+**Note**: This deployment includes **phi4-mini** (general purpose), **MedAIBase/MedGemma1.5:4b** (medical/healthcare), and **deepseek-coder:1.3b** (coding) models.
 
 **Important**: Use `{question}` in prompts to access the user's question, `{schema}` for database schema, and `{input}` for messages from subscribed topics (all case insensitive).
 
-## Example 1: Natural Language to SQL Pipeline (using phi3)
+## Example 1: Natural Language to SQL Pipeline (using phi4-mini)
 
 ### Agent 1: Question Analyzer
 - **Title**: Question Analyzer
@@ -22,7 +22,7 @@ Analyze the question and identify:
 
 Respond with a clear analysis.
 ```
-- **Model**: phi3
+- **Model**: phi4-mini
 - **Subscribe Topic**: START
 - **Publish Topic**: QUESTION_ANALYZED
 
@@ -41,7 +41,7 @@ Original question: {question}
 Generate a SQL query that answers the user's question.
 Return ONLY the SQL query, no explanation.
 ```
-- **Model**: phi3
+- **Model**: phi4-mini
 - **Subscribe Topic**: QUESTION_ANALYZED
 - **Publish Topic**: SQL_GENERATED
 
@@ -58,7 +58,7 @@ Schema:
 If valid, return "VALID: " followed by the query.
 If invalid, return "INVALID: " followed by the corrected query.
 ```
-- **Model**: phi3
+- **Model**: phi4-mini
 - **Subscribe Topic**: SQL_GENERATED
 - **Publish Topic**: FINAL
 
@@ -163,7 +163,7 @@ Analyze the abstract and extract:
 2. Methodology
 3. Key findings
 ```
-- **Model**: phi3
+- **Model**: phi4-mini
 - **Subscribe Topic**: START
 - **Publish Topic**: ABSTRACT_ANALYZED
 
@@ -179,7 +179,7 @@ Evaluate the research methodology:
 2. What are the strengths?
 3. What are potential limitations?
 ```
-- **Model**: phi3
+- **Model**: phi4-mini
 - **Subscribe Topic**: ABSTRACT_ANALYZED
 - **Publish Topic**: METHODOLOGY_REVIEWED
 
@@ -192,13 +192,13 @@ Based on this methodology review:
 
 Generate a comprehensive summary of the paper suitable for a literature review.
 ```
-- **Model**: phi3
+- **Model**: phi4-mini
 - **Subscribe Topic**: METHODOLOGY_REVIEWED
 - **Publish Topic**: SUMMARY_COMPLETE
 
 ---
 
-## Example 5: Content Moderation Pipeline (using phi3)
+## Example 5: Content Moderation Pipeline (using phi4-mini)
 
 ### Agent 1: Content Classifier
 - **Title**: Content Classifier
@@ -213,7 +213,7 @@ Classify this content into one of these categories:
 
 Provide classification and brief reasoning.
 ```
-- **Model**: phi3
+- **Model**: phi4-mini
 - **Subscribe Topic**: START
 - **Publish Topic**: CLASSIFIED
 
@@ -230,13 +230,13 @@ If the content was marked as NEEDS_REVIEW, provide:
 
 If not NEEDS_REVIEW, just respond "NO REVIEW NEEDED"
 ```
-- **Model**: phi3
+- **Model**: phi4-mini
 - **Subscribe Topic**: CLASSIFIED
 - **Publish Topic**: REVIEW_COMPLETE
 
 ---
 
-## Example 5: Medical Symptom Analysis (phi3 can handle basic medical tasks)
+## Example 5: Medical Symptom Analysis (phi4-mini can handle basic medical tasks)
 
 ### Agent 1: Symptom Categorizer
 - **Title**: Symptom Categorizer  
@@ -253,7 +253,7 @@ Categorize these symptoms by body system:
 
 List each symptom under its appropriate category.
 ```
-- **Model**: phi3
+- **Model**: phi4-mini
 - **Subscribe Topic**: START
 - **Publish Topic**: SYMPTOMS_CATEGORIZED
 
@@ -271,7 +271,7 @@ Based on these symptoms, provide:
 
 Note: This is for educational purposes only.
 ```
-- **Model**: phi3
+- **Model**: phi4-mini
 - **Subscribe Topic**: SYMPTOMS_CATEGORIZED  
 - **Publish Topic**: DIAGNOSIS_COMPLETE
 
@@ -288,7 +288,7 @@ Note: This is for educational purposes only.
    - All three can be used together in any prompt
 
 3. **Model Selection**:
-   - **phi3**: Versatile general-purpose model - text analysis, SQL, reasoning, classification
+   - **phi4-mini**: Versatile general-purpose model - text analysis, SQL, reasoning, classification
    - **cniongolo/biomistral**: Medical and scientific tasks - diagnosis, clinical reasoning, biomedical analysis
 
 4. **Final Results**:

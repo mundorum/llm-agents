@@ -95,7 +95,7 @@ Added complete configuration persistence:
     {
       "title": "SQL Generator",
       "prompt": "Generate SQL...",
-      "model": "phi3",
+      "model": "phi4-mini",
       "subscribeTopic": "START",
       "publishTopic": "SQL",
       "showResult": true

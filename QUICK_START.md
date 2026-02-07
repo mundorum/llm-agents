@@ -96,7 +96,7 @@ These all work:
 - **Benefit**: No more errors from capitalization mismatches!
 
 ### 3. Three Specialized Models
-- **phi3**: General-purpose tasks (3.8B params)
+- **phi4-mini**: General-purpose tasks (3.8B params)
 - **MedAIBase/MedGemma1.5:4b**: Medical/healthcare (4B params)
 - **deepseek-coder:1.3b**: Code generation and analysis (1.3B params)
 
@@ -161,7 +161,7 @@ Database schema:
 Generate a SQL query to answer this question.
 ```
 Note: Used `{QUESTION}` and `{schema}` in different cases - both work!
-- Model: `phi3`
+- Model: `phi4-mini`
 - Subscribe: `START`
 - Publish: `SQL_QUERY` *(optional - leave empty if not needed)*
 - ☑ Show result
@@ -175,7 +175,7 @@ Explain this SQL query in simple terms:
 
 Original question: {question}
 ```
-- Model: `phi3`
+- Model: `phi4-mini`
 - Subscribe: `SQL_QUERY`
 - Publish: *(leave empty)*
 - ☑ Show result
