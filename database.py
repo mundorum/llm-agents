@@ -1,7 +1,7 @@
 import duckdb
 import pandas as pd
-from .parser import parse_symptoms
-from .embeddings import compute_weighted_embedding
+from parser import parse_symptoms
+from embeddings import compute_weighted_embedding
 
 def init_db(csv_path="data/DerivedKnowledgeGraph_final.csv"):
     con = duckdb.connect("medical.db")
