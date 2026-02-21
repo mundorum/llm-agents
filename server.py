@@ -12,8 +12,8 @@ from pathlib import Path
 import os
 import re
 
-from .database import init_db
-from .db_extensions import register_extensions
+from database import init_db
+from db_extensions import register_extensions
 
 # Import transformers for NER
 try:
