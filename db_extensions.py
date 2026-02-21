@@ -1,5 +1,5 @@
 import numpy as np
-from .embeddings import model
+from embeddings import model
 
 
 # ==========================================

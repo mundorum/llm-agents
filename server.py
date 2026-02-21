@@ -259,7 +259,7 @@ async def execute_agent(agent: Agent, input_content: str, data_sources: List[Dat
             sql_query = input_content
         
         # Execute SQL query
-        json_result, query_result = await execute_sql_query(sql_query)
+        json_result, query_result = execute_sql_query(sql_query)
         
         # Return JSON result, query result dict, and the SQL that was executed
         return json_result, None, sql_query
