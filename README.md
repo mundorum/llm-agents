@@ -1,12 +1,12 @@
 ---
-title: (New) Pub/Sub Multi-Agent System
+title: Pub/Sub Multi-Agent System with Vector DB
 emoji: 📡
 colorFrom: purple
 colorTo: pink
 sdk: docker
 pinned: false
 license: gpl-3.0
-short_description: Agent with Publish/Subscribe
+short_description: Agent with Publish/Subscribe and Vector DB
 ---
 
 # Pub/Sub Multi-Agent System

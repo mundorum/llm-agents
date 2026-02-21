@@ -1,535 +1,496 @@
-# Named Entity Recognition (NER) Agents Guide
+# SQL Agents Guide
 
 ## Overview
 
-The Pub/Sub Multi-Agent System now includes specialized NER (Named Entity Recognition) agents powered by HuggingFace Transformers. These agents use pre-trained BERT models to extract medical entities from text and work differently from regular LLM agents.
+SQL agents allow you to execute database queries as part of your agent pipeline. They integrate seamlessly with the pub/sub architecture, enabling data retrieval and manipulation through SQL queries.
 
-## Technical Implementation
+## How SQL Agents Work
 
-NER agents use the HuggingFace `transformers` library:
+### Agent Type: SQL
 
-```python
-from transformers import pipeline
+**Model Selection**: Choose "SQL" from the model dropdown
 
-ner_pipeline = pipeline(
-    "ner",
-    model="samrawal/bert-base-uncased_clinical-ner",
-    aggregation_strategy="simple"
-)
-
-# Process text
-entities = ner_pipeline("Patient has diabetes")
-```
-
-**Key differences from LLM agents**:
-- Use transformers pipelines, not Ollama
-- Models are downloaded on first use from HuggingFace
-- Processing is deterministic (no temperature/sampling)
-- Faster inference than LLM-based extraction
-
-## Available NER Models
-
-### 1. Clinical NER Model
-**Model**: `samrawal/bert-base-uncased_clinical-ner`
-
-**Purpose**: Extract clinical entities from medical text
-
-**Recognized Entity Types**:
-- **PROBLEM**: Diseases, conditions, symptoms
-- **TREATMENT**: Medications, procedures, therapies
-- **TEST**: Diagnostic tests, lab results
-- **OCCURRENCE**: Medical events, admissions
-
-**Best for**:
-- Clinical notes
-- Patient reports
-- Medical records
-- Symptom descriptions
-
-### 2. Anatomy Detection Model
-**Model**: `OpenMed/OpenMed-NER-AnatomyDetect-BioPatient-108M`
-
-**Purpose**: Detect anatomical structures and patient information
-
-**Recognized Entity Types**:
-- **ANATOMY**: Body parts, organs, anatomical structures
-- **PATIENT**: Patient demographics, identifiers
-- **BIOMARKER**: Biological markers
-- **CLINICAL_FINDING**: Clinical observations
-
-**Best for**:
-- Anatomical descriptions
-- Radiology reports
-- Surgical notes
-- Physical examination records
-
-## How NER Agents Work
-
-### Processing Flow
-
-NER agents work the same way as LLM agents regarding prompt processing, but differ in what they do with the rendered prompt:
-
-**1. Prompt Rendering (Same as LLM agents)**:
-```
-Agent Prompt: "Patient information: {PatientNote}"
-
-Rendered: "Patient information: Patient has diabetes and takes metformin"
-```
-
-**2. Processing Difference**:
-
-**LLM Agents**:
-- Rendered prompt → Send to Ollama → Generate response
-
-**NER Agents**:
-- Rendered prompt → **IS the text to analyze** → Extract entities
+**Prompt Processing**: SQL agents work like other agents:
+1. Render the prompt with placeholders
+2. The rendered prompt **IS the SQL query**
+3. Execute the query via `/query` endpoint
+4. Return results as JSON
 
 ### Example
 
 **Agent Configuration**:
 ```
-Title: Clinical Entity Extractor
-Model: samrawal/bert-base-uncased_clinical-ner
-Prompt: Clinical note:
-{PatientNote}
-
-Extract entities from the note above.
+Title: Product Query
+Model: SQL
+Prompt: SELECT * FROM products WHERE category = '{Category}' LIMIT 10
+Subscribe: START
+Publish: QUERY_RESULTS
+☑ Show result
 ```
 
 **What happens**:
-1. System renders prompt → Replaces `{PatientNote}` with actual text
-2. Rendered text: "Clinical note:\nPatient has diabetes\n\nExtract entities from the note above."
-3. NER processes **entire rendered text** (not just the data source)
-4. Entities found: "diabetes" as PROBLEM
+1. Prompt renders: `SELECT * FROM products WHERE category = 'Electronics' LIMIT 10`
+2. SQL agent executes this query
+3. Results returned as JSON
+4. Published to QUERY_RESULTS topic
+5. Displayed in Final Result box
 
-**Key Point**: The prompt template itself becomes part of the analyzed text!
+## Prompt Template Features
 
-### Special Behavior
+### Using Placeholders
 
-1. **Unified Prompt System**: NER and LLM agents use the same prompt rendering
-2. **Text Analysis**: The rendered prompt is the text NER analyzes
-3. **Dual Output**: 
-   - JSON result (for chaining to other agents)
-   - Formatted display (for human reading)
-4. **Dedicated Display**: NER Result box shows entities inline with text
+SQL agents support all standard placeholders:
 
-### Design Philosophy
-
-**Why NER agents use rendered prompts as analysis text:**
-
-1. **Consistency**: All agents render prompts the same way
-2. **Flexibility**: Can combine multiple data sources in prompt
-3. **Context**: Can add instructions or context around the text
-4. **Composability**: Text from previous agents can be analyzed
-
-**Example Use Cases**:
-
-```
-Use Case 1: Direct data source
-Prompt: {PatientNote}
-→ Analyzes just the patient note
-
-Use Case 2: With context
-Prompt: Medical History: {History}
-Current Symptoms: {Symptoms}
-→ Analyzes both sections with labels
-
-Use Case 3: From previous agent
-Prompt: {input}
-→ Analyzes output from previous agent
-
-Use Case 4: Combined
-Prompt: Patient: {question}
-Previous Analysis: {input}
-→ Analyzes both user question and previous results
+**Data Sources**:
+```sql
+Prompt: SELECT * FROM {TableName} WHERE status = 'active'
 ```
 
-## Using NER Agents
-
-### Basic Setup
-
-**Agent Configuration**:
-```
-Title: Clinical Entity Extractor
-Model: samrawal/bert-base-uncased_clinical-ner
-Prompt: {PatientNote}
-Subscribe Topic: TEXT_TO_ANALYZE
-Publish Topic: ENTITIES_FOUND
-☑ Show result in Final Result box
+**User Question**:
+```sql
+Prompt: -- User asked: {question}
+SELECT * FROM orders WHERE customer_name LIKE '%{question}%'
 ```
 
-**What happens**:
-1. Agent receives message from `TEXT_TO_ANALYZE` topic
-2. Renders prompt: `{PatientNote}` → actual patient note text
-3. Runs NER pipeline on the rendered text
-4. Extracts entities automatically
-5. Publishes JSON to `ENTITIES_FOUND` topic
-6. Shows JSON in Final Result box
-7. Shows formatted text in NER Result box
+**Previous Agent Output**:
+```sql
+Prompt: -- Previous analysis: {input}
+SELECT * FROM products WHERE id IN ({input})
+```
 
-**Important**: The entire rendered prompt is analyzed, not just individual placeholders.
+**Multiple Placeholders**:
+```sql
+Prompt: SELECT {Columns} 
+FROM {TableName} 
+WHERE date > '{StartDate}' 
+  AND status = '{Status}'
+ORDER BY {OrderBy}
+```
 
-### Output Format
+### Dynamic Query Construction
 
-**JSON Output** (in Final Result box):
+**Example 1: User-Driven Filters**
+```
+Data Source: Filters
+Content: category = 'Books' AND price < 50
+
+Agent:
+Prompt: SELECT * FROM products WHERE {Filters}
+```
+
+**Example 2: Column Selection**
+```
+Data Source: SelectedColumns
+Content: id, name, price
+
+Agent:
+Prompt: SELECT {SelectedColumns} FROM products
+```
+
+**Example 3: Parameterized Query**
+```
+User Question: Electronics under $100
+
+Agent 1 (LLM): Extract parameters
+- Output: category='Electronics', max_price=100
+
+Agent 2 (SQL):
+Prompt: SELECT * FROM products WHERE category='{input}' AND price < 100
+```
+
+## Output Format
+
+### JSON Result Structure
+
 ```json
-[
-  {
-    "text": "diabetes",
-    "entity_type": "PROBLEM",
-    "start": 45,
-    "end": 53,
-    "score": 0.9987
-  },
-  {
-    "text": "metformin",
-    "entity_type": "TREATMENT",
-    "start": 78,
-    "end": 87,
-    "score": 0.9923
-  }
-]
+{
+  "columns": ["id", "name", "price"],
+  "rows": [
+    [1, "Widget", 29.99],
+    [2, "Gadget", 49.99]
+  ],
+  "row_count": 2
+}
 ```
 
-**Formatted Output** (in NER Result box):
-```
-Patient reports history of [diabetes:PROBLEM] and is taking [metformin:TREATMENT].
-```
+### Fields
 
-**Note**: The `score` field (0.0-1.0) indicates the model's confidence in the entity classification.
+- **columns**: List of column names
+- **rows**: Array of rows (each row is an array of values)
+- **row_count**: Total number of rows returned
 
-## Example Workflows
+### Error Format
 
-### Example 1: Clinical Note Analysis
-
-**Data Source**:
-- Label: `ClinicalNote`
-- Content:
-```
-Patient presents with chest pain and shortness of breath.
-History of hypertension and diabetes mellitus type 2.
-Currently taking lisinopril 10mg daily and metformin 500mg twice daily.
-ECG shows ST elevation. Troponin levels elevated at 0.5 ng/mL.
+```json
+{
+  "error": "table products does not exist"
+}
 ```
 
-**Agents**:
+## Use Cases
 
-**Agent 1: Clinical NER**
-- Title: `Extract Clinical Entities`
-- Model: `samrawal/bert-base-uncased_clinical-ner`
-- Subscribe: `START`
-- Publish: `CLINICAL_ENTITIES`
-- Prompt: `{ClinicalNote}` *(text to analyze)*
-- ☑ Show result
+### Use Case 1: Data Retrieval for Analysis
 
-**Agent 2: Entity Summarizer**
-- Title: `Summarize Findings`
-- Model: `phi4-mini`
-- Subscribe: `CLINICAL_ENTITIES`
-- Publish: *(empty)*
-- Prompt:
+**Workflow**: Query → Analyze → Report
+
 ```
-Based on these extracted entities:
-{input}
+Agent 1 (SQL): Fetch Data
+- Prompt: SELECT * FROM sales WHERE date > '2024-01-01'
+- Publish: RAW_DATA
 
-Summarize the key clinical findings:
-1. Problems identified
-2. Treatments mentioned
-3. Tests performed
-```
-- ☑ Show result
+Agent 2 (LLM): Analyze
+- Prompt: Analyze this sales data: {input}
+- Subscribe: RAW_DATA
+- Publish: ANALYSIS
 
-**Expected Results**:
-
-*NER Result box*:
-```
-Patient presents with [chest pain:PROBLEM] and [shortness of breath:PROBLEM].
-History of [hypertension:PROBLEM] and [diabetes mellitus type 2:PROBLEM].
-Currently taking [lisinopril:TREATMENT] 10mg daily and [metformin:TREATMENT] 500mg twice daily.
-[ECG:TEST] shows ST elevation. [Troponin:TEST] levels elevated at 0.5 ng/mL.
+Agent 3 (LLM): Report
+- Prompt: Create report from: {input}
+- Subscribe: ANALYSIS
 ```
 
-*Final Result box*:
+### Use Case 2: Iterative Queries
+
+**Workflow**: Query → Process → Query Again
+
 ```
---- Extract Clinical Entities ---
-[{"text": "chest pain", "entity_type": "PROBLEM", ...}, ...]
+Agent 1 (SQL): Get Categories
+- Prompt: SELECT DISTINCT category FROM products
+- Publish: CATEGORIES
 
---- Summarize Findings ---
-Key Clinical Findings:
-1. Problems: chest pain, shortness of breath, hypertension, diabetes
-2. Treatments: lisinopril, metformin
-3. Tests: ECG, Troponin
-```
+Agent 2 (LLM): Pick Category
+- Prompt: From these categories: {input}
+         Pick the most relevant for: {question}
+- Subscribe: CATEGORIES
+- Publish: SELECTED_CATEGORY
 
-### Example 2: Anatomy Detection in Radiology Report
-
-**User Question**: "Analyze this radiology report"
-
-**Data Source**:
-- Label: `RadiologyReport`
-- Content:
-```
-CT scan of the chest reveals mass in right upper lobe measuring 3.2 cm.
-No evidence of mediastinal lymphadenopathy.
-Heart size is normal. Lungs are clear bilaterally.
-Liver and spleen appear unremarkable.
+Agent 3 (SQL): Get Products
+- Prompt: SELECT * FROM products WHERE category = '{input}'
+- Subscribe: SELECTED_CATEGORY
+- Publish: PRODUCTS
 ```
 
-**Agent Configuration**:
+### Use Case 3: Database Updates
 
-**Agent 1: Anatomy Detector**
-- Title: `Detect Anatomical Structures`
-- Model: `OpenMed/OpenMed-NER-AnatomyDetect-BioPatient-108M`
-- Subscribe: `START`
-- Publish: `ANATOMY_FOUND`
-- Prompt: `{RadiologyReport}`
-- ☑ Show result
+**Note**: Use with caution! Ensure proper validation.
 
-**Expected NER Result**:
 ```
-CT scan of the [chest:ANATOMY] reveals mass in [right upper lobe:ANATOMY] measuring 3.2 cm.
-No evidence of [mediastinal:ANATOMY] lymphadenopathy.
-[Heart:ANATOMY] size is normal. [Lungs:ANATOMY] are clear bilaterally.
-[Liver:ANATOMY] and [spleen:ANATOMY] appear unremarkable.
+Agent 1 (LLM): Generate Update Statement
+- Prompt: Create SQL UPDATE for: {question}
+         Table schema: {Schema}
+- Publish: UPDATE_SQL
+
+Agent 2 (SQL): Execute Update
+- Prompt: {input}
+- Subscribe: UPDATE_SQL
 ```
 
-### Example 3: Multi-Stage Medical Analysis
+### Use Case 4: Data Validation
 
-**Workflow**: Extract entities → Categorize → Generate report
+**Workflow**: Query → Validate → Report
 
-**Agent 1: Entity Extraction**
-- Model: `samrawal/bert-base-uncased_clinical-ner`
-- Subscribe: `START`
-- Publish: `ENTITIES`
-- ☑ Show result
-
-**Agent 2: Entity Categorization**
-- Model: `phi4-mini`
-- Subscribe: `ENTITIES`
-- Publish: `CATEGORIZED`
-- Prompt:
 ```
-Categorize these medical entities by type:
-{input}
+Data Source: ExpectedCount
+Content: 1000
 
-Group by: Problems, Treatments, Tests
-```
-- ☑ Show result
+Agent 1 (SQL): Count Records
+- Prompt: SELECT COUNT(*) as count FROM orders WHERE date = '2024-01-15'
+- Publish: ACTUAL_COUNT
 
-**Agent 3: Report Generator**
-- Model: `MedAIBase/MedGemma1.5:4b`
-- Subscribe: `CATEGORIZED`
-- Publish: *(empty)*
-- Prompt:
-```
-Generate a structured clinical summary based on:
-{input}
-
-Include assessment and plan.
-```
-- ☑ Show result
-
-## NER Result Display Features
-
-### Inline Entity Markup
-
-Entities are displayed inline with brackets and labels:
-```
-[entity text:ENTITY_TYPE]
+Agent 2 (LLM): Validate
+- Prompt: Expected: {ExpectedCount}
+         Actual: {input}
+         Are they equal? Explain any discrepancy.
+- Subscribe: ACTUAL_COUNT
 ```
 
-### Color Coding (Future Enhancement)
+### Use Case 5: Multi-Table Join
 
-Different entity types could be color-coded:
-- Problems: Red
-- Treatments: Blue
-- Tests: Green
-- Anatomy: Purple
+```
+Data Source: JoinClause
+Content: INNER JOIN order_items oi ON o.id = oi.order_id
+         INNER JOIN products p ON oi.product_id = p.id
 
-### Entity Statistics (Future Enhancement)
-
-Could show count of each entity type found.
+Agent (SQL):
+Prompt: SELECT o.id, o.date, p.name, oi.quantity
+FROM orders o
+{JoinClause}
+WHERE o.date > '2024-01-01'
+```
 
 ## Best Practices
 
-### 1. Choosing the Right NER Model
+### 1. SQL Injection Protection
 
-**Use Clinical NER for**:
-- General clinical text
-- Patient complaints
-- Medical history
-- Treatment plans
-
-**Use Anatomy NER for**:
-- Radiology reports
-- Surgical notes
-- Physical examination
-- Anatomical descriptions
-
-### 2. Crafting Effective Prompts
-
-**Simple (Direct Analysis)**:
+**Don't**:
 ```
-Prompt: {PatientNote}
+Prompt: SELECT * FROM users WHERE name = '{input}'
 ```
-Analyzes just the patient note.
+If input is: `' OR '1'='1` → SQL injection!
 
-**With Structure**:
+**Do**:
+Use agent validation first:
 ```
-Prompt: Chief Complaint: {Complaint}
-Medical History: {History}
-Current Medications: {Medications}
-```
-Analyzes all sections with clear labels.
+Agent 1 (LLM): Validate Input
+- Prompt: Is this a safe user name? {input}
+         Return SAFE or UNSAFE
 
-**With Context**:
-```
-Prompt: Patient Case Summary:
-{input}
-
-The above text contains medical information.
-```
-Adds context (though NER will analyze the entire text).
-
-**From Previous Agent**:
-```
-Prompt: {input}
-```
-Analyzes output from previous agent in chain.
-
-### 3. Combining NER with Other Agents
-
-**Pattern**: Extract → Analyze → Report
-```
-NER Agent → Regular LLM → Medical LLM
+Agent 2 (SQL): Only if SAFE
+- Conditional execution based on validation
 ```
 
-**Example**:
-1. NER extracts entities from clinical note
-2. phi4-mini categorizes entities by type
-3. MedGemma generates clinical assessment
+### 2. Query Complexity
 
-### 4. Understanding What Gets Analyzed
-
-**Remember**: The ENTIRE rendered prompt is analyzed.
-
-**Example**:
+Keep queries readable:
 ```
-Prompt: Patient has {condition} and takes {medication}.
-```
+✅ Good:
+Prompt: SELECT id, name, price 
+FROM products 
+WHERE category = '{Category}' 
+  AND price < {MaxPrice}
+ORDER BY price DESC
+LIMIT 10
 
-If `{condition}` = "diabetes" and `{medication}` = "metformin":
-
-**Rendered text analyzed**:
-```
-Patient has diabetes and takes metformin.
+❌ Too Complex:
+Prompt: SELECT ... (100 lines of complex query)
 ```
 
-**Entities found**: "diabetes" (PROBLEM), "metformin" (TREATMENT)
+Break complex queries into multiple agents.
 
-**The sentence structure matters!** NER sees the full context.
+### 3. Error Handling
 
-## Limitations
+Check for errors in downstream agents:
+```
+Agent 1 (SQL): Query
+- Might return error
 
-### Current Limitations
+Agent 2 (LLM): Handle Result
+- Prompt: Check if this is an error: {input}
+         If error, explain. If success, analyze data.
+```
 
-1. **No Prompt Templates**: NER agents don't support custom prompts
-2. **Fixed Entity Types**: Each model has predefined entity types
-3. **English Only**: Models trained on English medical text
-4. **Context Window**: Limited input text size
+### 4. Result Size
 
-### Workarounds
+Be mindful of result size:
+```
+✅ Good:
+Prompt: SELECT * FROM orders LIMIT 100
 
-**For Long Texts**:
-- Split into chunks
-- Process separately
-- Combine results
+❌ Risky:
+Prompt: SELECT * FROM orders  -- Could return millions of rows
+```
 
-**For Custom Entities**:
-- Use regular LLM with custom prompt
-- Post-process NER output with another agent
+Use LIMIT clauses appropriately.
+
+### 5. Comments in SQL
+
+Add context for debugging:
+```sql
+Prompt: -- Query generated for: {question}
+-- Analyzing sales data for category: {Category}
+SELECT 
+    product_id,
+    SUM(quantity) as total_sold,
+    SUM(revenue) as total_revenue
+FROM sales
+WHERE category = '{Category}'
+GROUP BY product_id
+ORDER BY total_revenue DESC
+LIMIT 10
+```
+
+## Integration with Other Agents
+
+### SQL → LLM Analysis
+
+```
+SQL Agent: Retrieve data
+↓ (JSON result)
+LLM Agent: Analyze and interpret
+↓ (Analysis text)
+LLM Agent: Generate report
+```
+
+### LLM → SQL → LLM
+
+```
+LLM Agent: Generate SQL based on question
+↓ (SQL query)
+SQL Agent: Execute query
+↓ (Results)
+LLM Agent: Format results for user
+```
+
+### NER → SQL
+
+```
+NER Agent: Extract entities from text
+↓ (Entities JSON)
+LLM Agent: Build WHERE clause from entities
+↓ (SQL condition)
+SQL Agent: Query with conditions
+```
+
+### SQL → Data Source → SQL
+
+```
+SQL Agent: Get list of IDs
+↓ (Published to topic)
+Data Source: Store IDs (subscribes to topic)
+↓ (IDs available as {IDList})
+SQL Agent: Query details using {IDList}
+```
+
+## Examples
+
+### Example 1: Customer Orders
+
+**Setup**:
+```
+User Question: Show me orders for customer ID 12345
+
+Agent 1 (SQL): Get Orders
+- Model: SQL
+- Prompt: SELECT 
+    order_id,
+    order_date,
+    total_amount,
+    status
+FROM orders
+WHERE customer_id = '{question}'
+ORDER BY order_date DESC
+- Subscribe: START
+- Publish: ORDERS
+- ☑ Show result
+```
+
+**Expected Output** (Final Result box):
+```json
+{
+  "columns": ["order_id", "order_date", "total_amount", "status"],
+  "rows": [
+    [1001, "2024-01-15", 149.99, "delivered"],
+    [1002, "2024-01-20", 89.50, "shipped"]
+  ],
+  "row_count": 2
+}
+```
+
+### Example 2: Sales Analytics
+
+**Setup**:
+```
+Data Source: DateRange
+Content: 2024-01-01
+
+Agent 1 (SQL): Sales Data
+- Prompt: SELECT 
+    DATE(order_date) as date,
+    COUNT(*) as order_count,
+    SUM(total_amount) as revenue
+FROM orders
+WHERE order_date >= '{DateRange}'
+GROUP BY DATE(order_date)
+ORDER BY date
+- Subscribe: START
+- Publish: SALES_DATA
+
+Agent 2 (LLM): Analyze Trends
+- Model: phi3
+- Prompt: Analyze these sales trends: {input}
+         Identify patterns and anomalies.
+- Subscribe: SALES_DATA
+- ☑ Show result
+```
+
+### Example 3: Dynamic Table Query
+
+**Setup**:
+```
+Data Source: Config
+Content: {"table": "products", "condition": "price < 100"}
+
+Agent 1 (LLM): Parse Config
+- Prompt: From this config: {Config}
+         Extract table name and output it
+- Publish: TABLE_NAME
+
+Agent 2 (SQL): Query Table
+- Prompt: SELECT * FROM {input} WHERE price < 100 LIMIT 20
+- Subscribe: TABLE_NAME
+- ☑ Show result
+```
 
 ## Troubleshooting
 
-### Issue: No entities detected
+### Issue: SQL syntax error
 
-**Causes**:
-- Text doesn't contain medical terms
-- Wrong NER model for the content type
-- Text too short or too long
+**Cause**: Invalid SQL in rendered prompt
 
-**Solutions**:
-- Verify text contains medical content
-- Try different NER model
-- Check text length
+**Solution**:
+1. Check prompt in execution log
+2. Verify placeholder values are valid
+3. Test query manually in database
 
-### Issue: Entities in wrong category
+### Issue: Database not ready
 
-**Cause**: Model misclassification
+**Cause**: `/status` returns not ready
 
-**Solution**: Use post-processing agent to reclassify
+**Solution**: Wait for database initialization to complete
 
-### Issue: NER Result box empty
+### Issue: Empty result set
 
-**Causes**:
-- "Show result" not checked
-- Agent failed to execute
-- No entities found
+**Cause**: Query returns no rows
 
-**Solutions**:
-- Check "Show result" checkbox
-- Review Execution Log for errors
-- Verify input text
-
-## Advanced Usage
-
-### Combining Multiple NER Models
-
-Run both NER models on same text:
-
-**Agent 1: Clinical NER**
-```
-Subscribe: START
-Publish: CLINICAL_ENTITIES
+**Output**:
+```json
+{
+  "columns": [...],
+  "rows": [],
+  "row_count": 0
+}
 ```
 
-**Agent 2: Anatomy NER**
-```
-Subscribe: START
-Publish: ANATOMY_ENTITIES
-```
+**This is not an error** - handle in downstream agents
 
-**Agent 3: Merge Results**
-```
-Subscribe: CLINICAL_ENTITIES, ANATOMY_ENTITIES
-Combine both outputs
-```
+### Issue: Large result set
 
-### Entity Validation
+**Cause**: Query returns too many rows
 
-Add validation agent after NER:
+**Solution**: Add LIMIT clause or filter conditions
 
-**Agent 1: NER Extraction**
-```
-Model: Clinical NER
-Publish: RAW_ENTITIES
-```
+### Issue: Timeout
 
-**Agent 2: Entity Validator**
-```
-Model: MedGemma
-Subscribe: RAW_ENTITIES
-Validate medical accuracy
-Publish: VALIDATED_ENTITIES
-```
+**Cause**: Query takes too long
+
+**Solution**: 
+- Optimize query
+- Add indexes
+- Reduce result set size
+
+## Limitations
+
+1. **Read/Write**: All queries supported (SELECT, INSERT, UPDATE, DELETE)
+2. **Transactions**: No multi-statement transaction support
+3. **Result Size**: Large results may cause memory issues
+4. **Timeout**: 30 second timeout per query
+5. **No Prepared Statements**: Use validation for user input
+
+## Security Considerations
+
+1. **Validate User Input**: Always validate before using in SQL
+2. **Limit Permissions**: Database user should have minimal required permissions
+3. **Audit Queries**: Log all SQL queries for review
+4. **No Sensitive Data**: Be careful with password fields, tokens, etc.
+5. **Result Filtering**: Consider if all columns should be exposed
 
 ## Future Enhancements
 
-Planned features:
-- [ ] Color-coded entity display
-- [ ] Entity statistics dashboard
-- [ ] Confidence scores
-- [ ] Custom entity types
-- [ ] Multi-language support
-- [ ] Entity linking (to medical ontologies)
-- [ ] Batch processing
+Potential improvements:
+- [ ] Query result caching
+- [ ] Parameterized queries (prepared statements)
+- [ ] Transaction support
+- [ ] Batch query execution
+- [ ] Query templates library
+- [ ] Result pagination
+- [ ] Query performance metrics
+- [ ] Visual query builder

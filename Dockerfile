@@ -19,6 +19,10 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy application files
 COPY server.py .
+COPY database.py .
+COPY db_extensions.py .
+COPY embeddings.py .
+COPY parser.py .
 COPY static/ ./static/
 
 # Create directory for Ollama models

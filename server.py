@@ -12,6 +12,9 @@ from pathlib import Path
 import os
 import re
 
+from .database import init_db
+from .db_extensions import register_extensions
+
 # Import transformers for NER
 try:
     from transformers import pipeline
@@ -21,6 +24,9 @@ except ImportError:
     print("Warning: transformers not available, NER models will not work")
 
 app = FastAPI(title="Pub/Sub Multi-Agent System")
+
+db_ready = False
+con = None
 
 # Enable CORS
 app.add_middleware(
@@ -55,6 +61,9 @@ class ExecutionRequest(BaseModel):
     user_question: str = ""
     agents: List[Agent]
 
+class Query(BaseModel):
+    sql: str
+    
 # Pub/Sub Bus
 class MessageBus:
     def __init__(self):
@@ -141,6 +150,11 @@ def is_ner_model(model_name: str) -> bool:
     ]
     return model_name in ner_models
 
+# Check if model is SQL agent
+def is_sql_agent(model_name: str) -> bool:
+    """Check if the model is SQL agent"""
+    return model_name.upper() == "SQL"
+
 # Format NER output for display
 def format_ner_result(text: str, entities: List[Dict]) -> str:
     """Format NER entities for human-readable display"""
@@ -162,6 +176,27 @@ def format_ner_result(text: str, entities: List[Dict]) -> str:
         result = result[:start] + labeled + result[end:]
     
     return result
+
+# Execute SQL query
+def execute_sql_query(sql: str) -> tuple[str, Optional[Dict]]:
+    """Execute SQL query and return JSON result + formatted dict"""
+    if not db_ready:
+        return {"error": "Database not ready"}
+
+    try:
+        result = con.execute(sql).fetchall()
+        columns = [desc[0] for desc in con.description]
+
+        formatted_result = {
+            "columns": columns,
+            "rows": result,
+            "row_count": len(result)
+        }
+        json_output = json.dumps(formatted_result, indent=2)
+        return json_output, formatted_result
+    except Exception as e:
+        error_msg = f"SQL execution failed: {str(e)}"
+        return json.dumps({"error": error_msg}), None
 
 # Process NER with transformers pipeline
 def process_ner(text: str, model_name: str) -> tuple[str, List[Dict]]:
@@ -214,8 +249,22 @@ async def execute_agent(agent: Agent, input_content: str, data_sources: List[Dat
         placeholder = "{" + ds.label + "}"
         prompt_text = replace_case_insensitive(prompt_text, placeholder, ds.content)
     
-    # Check if this is an NER model
-    if is_ner_model(agent.model):
+    # Check agent type
+    if is_sql_agent(agent.model):
+        # SQL agent: rendered prompt IS the SQL query
+        sql_query = prompt_text.strip()
+        
+        # If prompt is empty, use input content as SQL
+        if not sql_query:
+            sql_query = input_content
+        
+        # Execute SQL query
+        json_result, query_result = await execute_sql_query(sql_query)
+        
+        # Return JSON result, query result dict, and the SQL that was executed
+        return json_result, None, sql_query
+        
+    elif is_ner_model(agent.model):
         # For NER models, the rendered prompt IS the text to analyze
         text_to_analyze = prompt_text
         
@@ -308,6 +357,15 @@ async def execute_pipeline(request: ExecutionRequest) -> AsyncGenerator[str, Non
                         result, entities, analyzed_text = await execute_agent(agent, message_content, request.data_sources, request.user_question)
                         yield create_event("agent_output", content=result)
                         
+                        # Special handling for SQL agents
+                        if is_sql_agent(agent.model) and analyzed_text:
+                            # analyzed_text contains the SQL query that was executed
+                            result_dict = json.loads(result) if not result.startswith("{\"error\"") else {"error": "Query failed"}
+                            if "row_count" in result_dict:
+                                yield create_event("sql_result", 
+                                                 sql=analyzed_text, 
+                                                 rows=result_dict["row_count"])
+                        
                         # If agent wants to show result, send it to frontend
                         if agent.show_result:
                             yield create_event("show_result", agent=agent.title, content=result)
@@ -334,6 +392,21 @@ async def execute_pipeline(request: ExecutionRequest) -> AsyncGenerator[str, Non
     except Exception as e:
         yield create_event("error", message=str(e))
 
+@app.on_event("startup")
+def startup_event():
+    global con, db_ready
+
+    print("Initializing database...")
+
+    con = init_db()
+
+    # Register SQL extensions
+    register_extensions(con)
+
+    db_ready = True
+
+    print("Database ready.")
+
 @app.get("/")
 async def root():
     """Serve the main web interface"""
@@ -354,6 +427,10 @@ async def execute(request: ExecutionRequest):
 async def health():
     """Health check endpoint"""
     return {"status": "ok"}
+
+@app.get("/status")
+def status():
+    return {"ready": db_ready}
 
 if __name__ == "__main__":
     import uvicorn
