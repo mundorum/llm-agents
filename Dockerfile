@@ -24,6 +24,7 @@ COPY db_extensions.py .
 COPY embeddings.py .
 COPY parser.py .
 COPY static/ ./static/
+COPY data/ ./data/
 
 # Create directory for Ollama models
 RUN mkdir -p /root/.ollama
