@@ -51,6 +51,7 @@ class DataSource(BaseModel):
     type: str = "passive"
     subscribe_topic: Optional[str] = None
     append_content: bool = False
+    split_last_line: bool = False
     first_topic: Optional[str] = None
     next_topic: Optional[str] = None
     publish_topic: Optional[str] = None
@@ -441,18 +442,23 @@ async def execute_pipeline(request: ExecutionRequest) -> AsyncGenerator[str, Non
                     bus.publish(datasource.publish_topic, row_content)
                     yield create_event("message_published", topic=datasource.publish_topic, content=row_content)
                 else:
+                    datasource_message = message_content
+                    if datasource.split_last_line:
+                        datasource_message = message_content.splitlines()[-1] if message_content.splitlines() else ""
+
                     if datasource.append_content and datasource.content:
                         separator = "" if datasource.content.endswith("\n") else "\n"
-                        datasource.content = f"{datasource.content}{separator}{message_content}"
+                        datasource.content = f"{datasource.content}{separator}{datasource_message}"
                     elif datasource.append_content:
-                        datasource.content = message_content
+                        datasource.content = datasource_message
                     else:
-                        datasource.content = message_content
+                        datasource.content = datasource_message
                     yield create_event("datasource_updated",
                                      datasource=datasource.label,
                                      topic=topic,
                                      content=datasource.content,
-                                     appended=datasource.append_content)
+                                     appended=datasource.append_content,
+                                     split_last_line=datasource.split_last_line)
 
             # Process agents that subscribe to this topic
             for agent in subscribers:

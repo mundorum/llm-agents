@@ -72,6 +72,7 @@
               content: '',
               subscribeTopic: '',
               appendContent: false,
+              splitLastLine: false,
               firstTopic: '',
               nextTopic: '',
               publishTopic: ''
@@ -119,6 +120,7 @@
                 content: ds.content,
                 subscribeTopic: ds.subscribeTopic || '',
                 appendContent: ds.appendContent || false,
+                splitLastLine: ds.splitLastLine || false,
                 firstTopic: ds.firstTopic || '',
                 nextTopic: ds.nextTopic || '',
                 publishTopic: ds.publishTopic || ''
@@ -180,6 +182,7 @@
                   content: ds.content,
                   subscribeTopic: ds.subscribeTopic || '',
                   appendContent: ds.appendContent || false,
+                  splitLastLine: ds.splitLastLine || false,
                   firstTopic: ds.firstTopic || '',
                   nextTopic: ds.nextTopic || '',
                   publishTopic: ds.publishTopic || ''
@@ -249,6 +252,7 @@
                     content: ds.content,
                     subscribe_topic: ds.subscribeTopic || null,
                     append_content: ds.appendContent || false,
+                    split_last_line: ds.splitLastLine || false,
                     first_topic: ds.firstTopic || null,
                     next_topic: ds.nextTopic || null,
                     publish_topic: ds.publishTopic || null
@@ -291,7 +295,7 @@
                       } else if (data.type === 'datasource_subscribed') {
                         addLog(`Data source "${data.datasource}" subscribed to topic "${data.topic}"`, 'bus');
                       } else if (data.type === 'datasource_updated') {
-                        addLog(`Data source "${data.datasource}" ${data.appended ? 'appended' : 'updated'} with message from "${data.topic}"`, 'bus');
+                        addLog(`Data source "${data.datasource}" ${data.appended ? 'appended' : 'updated'} ${data.split_last_line ? 'last line from' : 'with message from'} "${data.topic}"`, 'bus');
                         // Update the data source in state
                         setDataSources(prev => prev.map(ds => 
                           ds.label === data.datasource ? { ...ds, content: data.content } : ds
@@ -532,6 +536,18 @@
                                     />
                                     <label htmlFor={`appendContent-${ds.id}`} className="text-sm font-medium text-gray-700">
                                       Append Content
+                                    </label>
+                                  </div>
+                                  <div className="flex items-center gap-2">
+                                    <input
+                                      type="checkbox"
+                                      id={`splitLastLine-${ds.id}`}
+                                      checked={ds.splitLastLine || false}
+                                      onChange={(e) => updateDataSource(ds.id, 'splitLastLine', e.target.checked)}
+                                      className="w-4 h-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded"
+                                    />
+                                    <label htmlFor={`splitLastLine-${ds.id}`} className="text-sm font-medium text-gray-700">
+                                      Split Last Line
                                     </label>
                                   </div>
                                 </div>
