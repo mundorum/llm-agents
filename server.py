@@ -11,6 +11,8 @@ import asyncio
 from pathlib import Path
 import os
 import re
+import csv
+import io
 
 from database import init_db
 from db_extensions import register_extensions
@@ -46,7 +48,11 @@ app.mount("/static", StaticFiles(directory=static_dir), name="static")
 class DataSource(BaseModel):
     label: str
     content: str
+    type: str = "passive"
     subscribe_topic: Optional[str] = None
+    first_topic: Optional[str] = None
+    next_topic: Optional[str] = None
+    publish_topic: Optional[str] = None
 
 class Agent(BaseModel):
     title: str
@@ -70,12 +76,14 @@ class MessageBus:
         self.subscribers: Dict[str, List[Agent]] = {}
         self.datasource_subscribers: Dict[str, List[DataSource]] = {}
         self.messages: Dict[str, str] = {}
+        self.message_queue: List[Dict[str, str]] = []
         
     def reset(self):
         """Reset the bus for a new execution"""
         self.subscribers = {}
         self.datasource_subscribers = {}
         self.messages = {}
+        self.message_queue = []
     
     def _normalize_topic(self, topic: str) -> str:
         """Normalize topic to lowercase for case-insensitive matching"""
@@ -99,6 +107,7 @@ class MessageBus:
         """Publish a message to a topic (case insensitive)"""
         normalized = self._normalize_topic(topic)
         self.messages[normalized] = content
+        self.message_queue.append({"topic": normalized, "content": content})
     
     def get_message(self, topic: str) -> Optional[str]:
         """Get message from a topic (case insensitive)"""
@@ -114,6 +123,29 @@ class MessageBus:
         """Get all data source subscribers for a topic (case insensitive)"""
         normalized = self._normalize_topic(topic)
         return self.datasource_subscribers.get(normalized, [])
+
+def is_active_datasource(datasource: DataSource) -> bool:
+    return datasource.type.lower().strip() == "active"
+
+def parse_csv_rows(content: str) -> List[Dict[str, str]]:
+    """Parse CSV content into row dictionaries using the first line as headers."""
+    if not content.strip():
+        return []
+
+    reader = csv.DictReader(io.StringIO(content), skipinitialspace=True)
+    rows = []
+    for row in reader:
+        if row is None:
+            continue
+        rows.append({
+            (key or "").strip(): (value or "").strip()
+            for key, value in row.items()
+            if key is not None and key.strip()
+        })
+    return rows
+
+def format_csv_row(row: Dict[str, str]) -> str:
+    return "\n".join(f"* {field}: {value}" for field, value in row.items())
 
 # Stream event helper
 def create_event(event_type: str, **kwargs):
@@ -290,6 +322,8 @@ async def execute_agent(agent: Agent, input_content: str, data_sources: List[Dat
 async def execute_pipeline(request: ExecutionRequest) -> AsyncGenerator[str, None]:
     try:
         bus = MessageBus()
+        datasource_states = {}
+        has_active_datasource = any(is_active_datasource(ds) for ds in request.data_sources)
         
         yield create_event("bus_init")
         
@@ -304,7 +338,18 @@ async def execute_pipeline(request: ExecutionRequest) -> AsyncGenerator[str, Non
         
         # Subscribe data sources to their topics
         for datasource in request.data_sources:
-            if datasource.subscribe_topic:
+            if is_active_datasource(datasource):
+                datasource_states[id(datasource)] = {
+                    "rows": parse_csv_rows(datasource.content),
+                    "cursor": -1
+                }
+                if datasource.first_topic:
+                    bus.subscribe_datasource(datasource.first_topic, datasource)
+                    yield create_event("datasource_subscribed", datasource=datasource.label, topic=datasource.first_topic)
+                if datasource.next_topic:
+                    bus.subscribe_datasource(datasource.next_topic, datasource)
+                    yield create_event("datasource_subscribed", datasource=datasource.label, topic=datasource.next_topic)
+            elif datasource.subscribe_topic:
                 bus.subscribe_datasource(datasource.subscribe_topic, datasource)
                 yield create_event("datasource_subscribed", datasource=datasource.label, topic=datasource.subscribe_topic)
         
@@ -313,79 +358,126 @@ async def execute_pipeline(request: ExecutionRequest) -> AsyncGenerator[str, Non
         bus.publish("START", start_message)
         yield create_event("message_published", topic="START", content=start_message)
         
-        # Process messages in the bus
+        # Process messages in the bus. A queue allows active data sources to react
+        # to repeated FIRST/NEXT messages on the same topic.
+        max_events = 200  # Prevent infinite loops
+        processed_events = 0
+        queue_index = 0
         processed_topics = set()
-        max_iterations = 20  # Prevent infinite loops
-        iteration = 0
         
-        while iteration < max_iterations:
-            iteration += 1
-            
-            # Find topics that have messages but haven't been processed
-            topics_to_process = [topic for topic in bus.messages.keys() if topic not in processed_topics]
-            
-            if not topics_to_process:
+        while processed_events < max_events:
+            if queue_index >= len(bus.message_queue):
                 break
-            
-            for topic in topics_to_process:
-                subscribers = bus.get_subscribers(topic)
-                datasource_subscribers = bus.get_datasource_subscribers(topic)
-                
-                if not subscribers and not datasource_subscribers:
-                    yield create_event("no_subscribers", topic=topic)
+
+            event = bus.message_queue[queue_index]
+            queue_index += 1
+            processed_events += 1
+
+            topic = event["topic"]
+            message_content = event["content"]
+
+            if not has_active_datasource and topic in processed_topics:
+                continue
+
+            subscribers = bus.get_subscribers(topic)
+            datasource_subscribers = bus.get_datasource_subscribers(topic)
+
+            if not subscribers and not datasource_subscribers:
+                yield create_event("no_subscribers", topic=topic)
+                if not has_active_datasource:
                     processed_topics.add(topic)
-                    continue
-                
-                message_content = bus.get_message(topic)
-                
-                # Update data sources that subscribe to this topic
-                for datasource in datasource_subscribers:
+                continue
+
+            # Update or dispatch data sources that subscribe to this topic
+            for datasource in datasource_subscribers:
+                if is_active_datasource(datasource):
+                    if not datasource.publish_topic:
+                        yield create_event("error", message=f"Active data source {datasource.label} has no publish topic")
+                        continue
+
+                    state = datasource_states.get(id(datasource))
+                    if state is None:
+                        state = {"rows": parse_csv_rows(datasource.content), "cursor": -1}
+                        datasource_states[id(datasource)] = state
+
+                    normalized_topic = bus._normalize_topic(topic)
+                    first_topic = bus._normalize_topic(datasource.first_topic) if datasource.first_topic else None
+                    next_topic = bus._normalize_topic(datasource.next_topic) if datasource.next_topic else None
+
+                    if first_topic and normalized_topic == first_topic:
+                        state["cursor"] = 0
+                    elif next_topic and normalized_topic == next_topic:
+                        state["cursor"] += 1
+                    else:
+                        continue
+
+                    if state["cursor"] < 0 or state["cursor"] >= len(state["rows"]):
+                        yield create_event("datasource_exhausted",
+                                         datasource=datasource.label,
+                                         topic=topic)
+                        continue
+
+                    row_content = format_csv_row(state["rows"][state["cursor"]])
+                    datasource.content = row_content
+                    yield create_event("datasource_dispatched",
+                                     datasource=datasource.label,
+                                     source_topic=topic,
+                                     publish_topic=datasource.publish_topic,
+                                     row=state["cursor"] + 1,
+                                     content=row_content)
+                    bus.publish(datasource.publish_topic, row_content)
+                    yield create_event("message_published", topic=datasource.publish_topic, content=row_content)
+                else:
                     datasource.content = message_content
-                    yield create_event("datasource_updated", 
-                                     datasource=datasource.label, 
+                    yield create_event("datasource_updated",
+                                     datasource=datasource.label,
                                      topic=topic,
                                      content=message_content)
-                
-                # Process agents that subscribe to this topic
-                for agent in subscribers:
-                    yield create_event("agent_triggered", agent=agent.title, topic=topic)
-                    yield create_event("agent_processing", agent=agent.title)
-                    yield create_event("agent_input", content=message_content)
-                    
-                    # Execute agent
-                    try:
-                        result, entities, analyzed_text = await execute_agent(agent, message_content, request.data_sources, request.user_question)
-                        yield create_event("agent_output", content=result)
-                        
-                        # Special handling for SQL agents
-                        if is_sql_agent(agent.model) and analyzed_text:
-                            # analyzed_text contains the SQL query that was executed
-                            result_dict = json.loads(result) if not result.startswith("{\"error\"") else {"error": "Query failed"}
-                            if "row_count" in result_dict:
-                                yield create_event("sql_result", 
-                                                 sql=analyzed_text, 
-                                                 rows=result_dict["row_count"])
-                        
-                        # If agent wants to show result, send it to frontend
-                        if agent.show_result:
-                            yield create_event("show_result", agent=agent.title, content=result)
-                            
-                            # If this is an NER agent with entities, also send formatted NER result
-                            if entities and is_ner_model(agent.model) and analyzed_text:
-                                formatted_text = format_ner_result(analyzed_text, entities)
-                                yield create_event("ner_result", agent=agent.title, formatted_text=formatted_text)
-                        
-                        # Publish result to agent's publish topic (if specified)
-                        if agent.publish_topic:
-                            bus.publish(agent.publish_topic, result)
-                            yield create_event("message_published", topic=agent.publish_topic, content=result)
-                        
-                        yield create_event("agent_completed", agent=agent.title)
-                        
-                    except Exception as e:
-                        yield create_event("error", message=f"Agent {agent.title} failed: {str(e)}")
-                
+
+            # Process agents that subscribe to this topic
+            for agent in subscribers:
+                yield create_event("agent_triggered", agent=agent.title, topic=topic)
+                yield create_event("agent_processing", agent=agent.title)
+                yield create_event("agent_input", content=message_content)
+
+                # Execute agent
+                try:
+                    result, entities, analyzed_text = await execute_agent(agent, message_content, request.data_sources, request.user_question)
+                    yield create_event("agent_output", content=result)
+
+                    # Special handling for SQL agents
+                    if is_sql_agent(agent.model) and analyzed_text:
+                        # analyzed_text contains the SQL query that was executed
+                        result_dict = json.loads(result) if not result.startswith("{\"error\"") else {"error": "Query failed"}
+                        if "row_count" in result_dict:
+                            yield create_event("sql_result",
+                                             sql=analyzed_text,
+                                             rows=result_dict["row_count"])
+
+                    # If agent wants to show result, send it to frontend
+                    if agent.show_result:
+                        yield create_event("show_result", agent=agent.title, content=result)
+
+                        # If this is an NER agent with entities, also send formatted NER result
+                        if entities and is_ner_model(agent.model) and analyzed_text:
+                            formatted_text = format_ner_result(analyzed_text, entities)
+                            yield create_event("ner_result", agent=agent.title, formatted_text=formatted_text)
+
+                    # Publish result to agent's publish topic (if specified)
+                    if agent.publish_topic:
+                        bus.publish(agent.publish_topic, result)
+                        yield create_event("message_published", topic=agent.publish_topic, content=result)
+
+                    yield create_event("agent_completed", agent=agent.title)
+
+                except Exception as e:
+                    yield create_event("error", message=f"Agent {agent.title} failed: {str(e)}")
+
+            if not has_active_datasource:
                 processed_topics.add(topic)
+
+        if processed_events >= max_events and queue_index < len(bus.message_queue):
+            yield create_event("error", message=f"Execution stopped after {max_events} bus events to prevent an infinite loop")
         
         yield create_event("execution_complete")
         

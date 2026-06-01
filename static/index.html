@@ -68,8 +68,12 @@
             const newDataSource = {
               id: Date.now(),
               label: `Data${dataSources.length + 1}`,
+              type: 'passive',
               content: '',
-              subscribeTopic: ''
+              subscribeTopic: '',
+              firstTopic: '',
+              nextTopic: '',
+              publishTopic: ''
             };
             setDataSources([...dataSources, newDataSource]);
           };
@@ -110,8 +114,12 @@
               userQuestion,
               dataSources: dataSources.map(ds => ({
                 label: ds.label,
+                type: ds.type || 'passive',
                 content: ds.content,
-                subscribeTopic: ds.subscribeTopic || ''
+                subscribeTopic: ds.subscribeTopic || '',
+                firstTopic: ds.firstTopic || '',
+                nextTopic: ds.nextTopic || '',
+                publishTopic: ds.publishTopic || ''
               })),
               agents: agents.map(a => ({
                 title: a.title,
@@ -166,8 +174,12 @@
                 const loadedDataSources = config.dataSources.map(ds => ({
                   id: Date.now() + Math.random(),
                   label: ds.label,
+                  type: ds.type || 'passive',
                   content: ds.content,
-                  subscribeTopic: ds.subscribeTopic || ''
+                  subscribeTopic: ds.subscribeTopic || '',
+                  firstTopic: ds.firstTopic || '',
+                  nextTopic: ds.nextTopic || '',
+                  publishTopic: ds.publishTopic || ''
                 }));
                 setDataSources(loadedDataSources);
 
@@ -230,8 +242,12 @@
                 body: JSON.stringify({
                   data_sources: dataSources.map(ds => ({
                     label: ds.label,
+                    type: ds.type || 'passive',
                     content: ds.content,
-                    subscribe_topic: ds.subscribeTopic || null
+                    subscribe_topic: ds.subscribeTopic || null,
+                    first_topic: ds.firstTopic || null,
+                    next_topic: ds.nextTopic || null,
+                    publish_topic: ds.publishTopic || null
                   })),
                   user_question: userQuestion,
                   agents: agents.map(a => ({
@@ -276,6 +292,10 @@
                         setDataSources(prev => prev.map(ds => 
                           ds.label === data.datasource ? { ...ds, content: data.content } : ds
                         ));
+                      } else if (data.type === 'datasource_dispatched') {
+                        addLog(`Data source "${data.datasource}" dispatched row ${data.row} to "${data.publish_topic}"`, 'bus');
+                      } else if (data.type === 'datasource_exhausted') {
+                        addLog(`Data source "${data.datasource}" has no more rows for "${data.topic}"`, 'bus');
                       } else if (data.type === 'message_published') {
                         addLog(`Published to "${data.topic}": ${data.content.substring(0, 100)}${data.content.length > 100 ? '...' : ''}`, 'bus');
                       } else if (data.type === 'agent_triggered') {
@@ -432,25 +452,72 @@
                               </div>
                               
                               <div>
+                                <label className="block text-xs font-medium text-gray-600 mb-1">Type</label>
+                                <select
+                                  value={ds.type || 'passive'}
+                                  onChange={(e) => updateDataSource(ds.id, 'type', e.target.value)}
+                                  className="w-full p-2 border border-gray-300 rounded text-sm focus:ring-2 focus:ring-blue-500"
+                                >
+                                  <option value="passive">Passive</option>
+                                  <option value="active">Active CSV Dispatcher</option>
+                                </select>
+                              </div>
+
+                              <div>
                                 <label className="block text-xs font-medium text-gray-600 mb-1">Content</label>
                                 <textarea
                                   value={ds.content}
                                   onChange={(e) => updateDataSource(ds.id, 'content', e.target.value)}
                                   className="w-full h-24 p-2 border border-gray-300 rounded text-sm font-mono focus:ring-2 focus:ring-blue-500"
-                                  placeholder="Enter content, upload file, or receive from bus..."
+                                  placeholder={(ds.type || 'passive') === 'active' ? "field1, field2\nvalue1a,value2a\nvalue1b,value2b" : "Enter content, upload file, or receive from bus..."}
                                 />
                               </div>
 
-                              <div>
-                                <label className="block text-xs font-medium text-gray-600 mb-1">Subscribe Topic (optional, case insensitive)</label>
-                                <input
-                                  type="text"
-                                  value={ds.subscribeTopic}
-                                  onChange={(e) => updateDataSource(ds.id, 'subscribeTopic', e.target.value)}
-                                  className="w-full p-2 border border-gray-300 rounded text-sm focus:ring-2 focus:ring-blue-500"
-                                  placeholder="e.g., PROCESSED_DATA - updates content from bus"
-                                />
-                              </div>
+                              {(ds.type || 'passive') === 'active' ? (
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                  <div>
+                                    <label className="block text-xs font-medium text-gray-600 mb-1">First Topic</label>
+                                    <input
+                                      type="text"
+                                      value={ds.firstTopic || ''}
+                                      onChange={(e) => updateDataSource(ds.id, 'firstTopic', e.target.value)}
+                                      className="w-full p-2 border border-gray-300 rounded text-sm focus:ring-2 focus:ring-blue-500"
+                                      placeholder="e.g., FIRST_ROW"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-xs font-medium text-gray-600 mb-1">Next Topic</label>
+                                    <input
+                                      type="text"
+                                      value={ds.nextTopic || ''}
+                                      onChange={(e) => updateDataSource(ds.id, 'nextTopic', e.target.value)}
+                                      className="w-full p-2 border border-gray-300 rounded text-sm focus:ring-2 focus:ring-blue-500"
+                                      placeholder="e.g., NEXT_ROW"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-xs font-medium text-gray-600 mb-1">Publish Topic</label>
+                                    <input
+                                      type="text"
+                                      value={ds.publishTopic || ''}
+                                      onChange={(e) => updateDataSource(ds.id, 'publishTopic', e.target.value)}
+                                      className="w-full p-2 border border-gray-300 rounded text-sm focus:ring-2 focus:ring-blue-500"
+                                      placeholder="e.g., CSV_ROW"
+                                    />
+                                  </div>
+                                </div>
+                              ) : (
+                                <div>
+                                  <label className="block text-xs font-medium text-gray-600 mb-1">Subscribe Topic (optional, case insensitive)</label>
+                                  <input
+                                    type="text"
+                                    value={ds.subscribeTopic}
+                                    onChange={(e) => updateDataSource(ds.id, 'subscribeTopic', e.target.value)}
+                                    className="w-full p-2 border border-gray-300 rounded text-sm focus:ring-2 focus:ring-blue-500"
+                                    placeholder="e.g., PROCESSED_DATA - updates content from bus"
+                                  />
+                                </div>
+                              )}
 
                               <div>
                                 <label className="block text-xs font-medium text-gray-600 mb-1">Upload File (optional)</label>
