@@ -50,6 +50,7 @@ class DataSource(BaseModel):
     content: str
     type: str = "passive"
     subscribe_topic: Optional[str] = None
+    append_content: bool = False
     first_topic: Optional[str] = None
     next_topic: Optional[str] = None
     publish_topic: Optional[str] = None
@@ -376,11 +377,18 @@ async def execute_pipeline(request: ExecutionRequest) -> AsyncGenerator[str, Non
             topic = event["topic"]
             message_content = event["content"]
 
-            if not has_active_datasource and topic in processed_topics:
-                continue
-
             subscribers = bus.get_subscribers(topic)
             datasource_subscribers = bus.get_datasource_subscribers(topic)
+            topic_already_processed = not has_active_datasource and topic in processed_topics
+
+            if topic_already_processed:
+                datasource_subscribers = [
+                    datasource for datasource in datasource_subscribers
+                    if not is_active_datasource(datasource) and datasource.append_content
+                ]
+                subscribers = []
+                if not datasource_subscribers:
+                    continue
 
             if not subscribers and not datasource_subscribers:
                 yield create_event("no_subscribers", topic=topic)
@@ -407,6 +415,11 @@ async def execute_pipeline(request: ExecutionRequest) -> AsyncGenerator[str, Non
                     if first_topic and normalized_topic == first_topic:
                         state["cursor"] = 0
                     elif next_topic and normalized_topic == next_topic:
+                        if state["cursor"] < 0:
+                            yield create_event("datasource_exhausted",
+                                             datasource=datasource.label,
+                                             topic=topic)
+                            continue
                         state["cursor"] += 1
                     else:
                         continue
@@ -428,11 +441,18 @@ async def execute_pipeline(request: ExecutionRequest) -> AsyncGenerator[str, Non
                     bus.publish(datasource.publish_topic, row_content)
                     yield create_event("message_published", topic=datasource.publish_topic, content=row_content)
                 else:
-                    datasource.content = message_content
+                    if datasource.append_content and datasource.content:
+                        separator = "" if datasource.content.endswith("\n") else "\n"
+                        datasource.content = f"{datasource.content}{separator}{message_content}"
+                    elif datasource.append_content:
+                        datasource.content = message_content
+                    else:
+                        datasource.content = message_content
                     yield create_event("datasource_updated",
                                      datasource=datasource.label,
                                      topic=topic,
-                                     content=message_content)
+                                     content=datasource.content,
+                                     appended=datasource.append_content)
 
             # Process agents that subscribe to this topic
             for agent in subscribers:
