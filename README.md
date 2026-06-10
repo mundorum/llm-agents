@@ -6,7 +6,7 @@ colorTo: pink
 sdk: docker
 pinned: false
 license: gpl-3.0
-short_description: Agent with Publish/Subscribe and Components(Vector DB and Prolog)
+short_description: Agent with Publish/Subscribe and Components
 ---
 
 # Pub/Sub Multi-Agent System
