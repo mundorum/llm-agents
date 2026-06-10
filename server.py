@@ -13,9 +13,7 @@ import os
 import re
 import csv
 import io
-
-from database import init_db
-from db_extensions import register_extensions
+import threading
 
 # Import transformers for NER
 try:
@@ -29,6 +27,7 @@ app = FastAPI(title="Pub/Sub Multi-Agent System")
 
 db_ready = False
 con = None
+db_lock = threading.Lock()
 
 # Enable CORS
 app.add_middleware(
@@ -212,12 +211,30 @@ def format_ner_result(text: str, entities: List[Dict]) -> str:
     return result
 
 # Execute SQL query
+def ensure_database_ready():
+    """Initialize the vector database lazily when an SQL agent is executed."""
+    global con, db_ready
+
+    if db_ready:
+        return
+
+    with db_lock:
+        if db_ready:
+            return
+
+        print("Initializing database on demand...")
+        from database import init_db
+        from db_extensions import register_extensions
+
+        con = init_db()
+        register_extensions(con)
+        db_ready = True
+        print("Database ready.")
+
 def execute_sql_query(sql: str) -> tuple[str, Optional[Dict]]:
     """Execute SQL query and return JSON result + formatted dict"""
-    if not db_ready:
-        return {"error": "Database not ready"}
-
     try:
+        ensure_database_ready()
         result = con.execute(sql).fetchall()
         columns = [desc[0] for desc in con.description]
 
@@ -468,7 +485,15 @@ async def execute_pipeline(request: ExecutionRequest) -> AsyncGenerator[str, Non
 
                 # Execute agent
                 try:
+                    initializing_database = is_sql_agent(agent.model) and not db_ready
+                    if initializing_database:
+                        yield create_event("database_initializing")
+
                     result, entities, analyzed_text = await execute_agent(agent, message_content, request.data_sources, request.user_question)
+
+                    if initializing_database and db_ready:
+                        yield create_event("database_ready")
+
                     yield create_event("agent_output", content=result)
 
                     # Special handling for SQL agents
@@ -512,18 +537,7 @@ async def execute_pipeline(request: ExecutionRequest) -> AsyncGenerator[str, Non
 
 @app.on_event("startup")
 def startup_event():
-    global con, db_ready
-
-    print("Initializing database...")
-
-    con = init_db()
-
-    # Register SQL extensions
-    register_extensions(con)
-
-    db_ready = True
-
-    print("Database ready.")
+    print("Server ready. Database will initialize on first SQL agent execution.")
 
 @app.get("/")
 async def root():

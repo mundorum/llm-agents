@@ -310,6 +310,10 @@
                         addLog(`Agent "${data.agent}" triggered by topic "${data.topic}"`, 'agent');
                       } else if (data.type === 'agent_processing') {
                         addLog(`Agent "${data.agent}" processing...`, 'agent');
+                      } else if (data.type === 'database_initializing') {
+                        addLog('Initializing database for SQL agent...', 'info');
+                      } else if (data.type === 'database_ready') {
+                        addLog('Database ready', 'success');
                       } else if (data.type === 'agent_input') {
                         addLog(`Input: ${data.content}`, 'info');
                       } else if (data.type === 'agent_output') {
