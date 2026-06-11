@@ -529,6 +529,132 @@
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                   {/* Left Column - Configuration */}
                   <div className="space-y-4">
+                    {/* Agents */}
+                    <div className="bg-white rounded-lg shadow p-4">
+                      <div className="flex justify-between items-center mb-4">
+                        <h2 className="text-lg font-semibold text-gray-700">Agents ({agents.length})</h2>
+                        <button
+                          onClick={addAgent}
+                          className="bg-purple-600 hover:bg-purple-700 text-white px-4 py-2 rounded-lg flex items-center gap-2 transition-colors"
+                        >
+                          <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
+                          </svg>
+                          Add Agent
+                        </button>
+                      </div>
+
+                      <div className="space-y-4 max-h-[600px] overflow-y-auto">
+                        {agents.length === 0 ? (
+                          <p className="text-gray-500 text-center py-8">No agents configured. Click "Add Agent" to start.</p>
+                        ) : (
+                          agents.map((agent) => (
+                            <div key={agent.id} className="border border-gray-200 rounded-lg p-4 space-y-3 bg-gray-50">
+                              <div className="flex justify-between items-start">
+                                <input
+                                  type="text"
+                                  value={agent.title}
+                                  onChange={(e) => updateAgent(agent.id, 'title', e.target.value)}
+                                  className="text-lg font-semibold border-b-2 border-transparent hover:border-purple-300 focus:border-purple-500 outline-none bg-transparent"
+                                  placeholder="Agent Title"
+                                />
+                                <button
+                                  onClick={() => removeAgent(agent.id)}
+                                  className="text-red-500 hover:text-red-700"
+                                >
+                                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                                  </svg>
+                                </button>
+                              </div>
+
+                              {agent.model === 'PROLOG' ? (
+                                <>
+                                  <div>
+                                    <label className="block text-xs font-medium text-gray-600 mb-1">Facts/Rules</label>
+                                    <textarea
+                                      value={agent.factsRules || ''}
+                                      onChange={(e) => updateAgent(agent.id, 'factsRules', e.target.value)}
+                                      className="w-full h-24 p-2 border border-gray-300 rounded text-sm font-mono focus:ring-2 focus:ring-purple-500"
+                                      placeholder="Prolog facts and rules. E.g., parent(john, mary)."
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-xs font-medium text-gray-600 mb-1">Query</label>
+                                    <textarea
+                                      value={agent.query || ''}
+                                      onChange={(e) => updateAgent(agent.id, 'query', e.target.value)}
+                                      className="w-full h-20 p-2 border border-gray-300 rounded text-sm font-mono focus:ring-2 focus:ring-purple-500"
+                                      placeholder="Prolog query. E.g., parent(john, X)."
+                                    />
+                                  </div>
+                                </>
+                              ) : (
+                                <div>
+                                  <label className="block text-xs font-medium text-gray-600 mb-1">Prompt Template</label>
+                                  <textarea
+                                    value={agent.prompt}
+                                    onChange={(e) => updateAgent(agent.id, 'prompt', e.target.value)}
+                                    className="w-full h-24 p-2 border border-gray-300 rounded text-sm font-mono focus:ring-2 focus:ring-purple-500"
+                                    placeholder="Use {input} and data source labels (case insensitive)"
+                                  />
+                                </div>
+                              )}
+
+                              <div>
+                                <label className="block text-xs font-medium text-gray-600 mb-1">Model</label>
+                                <select
+                                  value={agent.model}
+                                  onChange={(e) => updateAgent(agent.id, 'model', e.target.value)}
+                                  className="w-full p-2 border border-gray-300 rounded text-sm focus:ring-2 focus:ring-purple-500"
+                                >
+                                  {models.map(model => (
+                                    <option key={model} value={model}>{model}</option>
+                                  ))}
+                                </select>
+                              </div>
+
+                              <div className="grid grid-cols-2 gap-2">
+                                <div>
+                                  <label className="block text-xs font-medium text-gray-600 mb-1">Subscribe Topic (case insensitive)</label>
+                                  <input
+                                    type="text"
+                                    value={agent.subscribeTopic}
+                                    onChange={(e) => updateAgent(agent.id, 'subscribeTopic', e.target.value)}
+                                    className="w-full p-2 border border-gray-300 rounded text-sm focus:ring-2 focus:ring-purple-500"
+                                    placeholder="e.g., START"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-xs font-medium text-gray-600 mb-1">Publish Topic (optional, case insensitive)</label>
+                                  <input
+                                    type="text"
+                                    value={agent.publishTopic}
+                                    onChange={(e) => updateAgent(agent.id, 'publishTopic', e.target.value)}
+                                    className="w-full p-2 border border-gray-300 rounded text-sm focus:ring-2 focus:ring-purple-500"
+                                    placeholder="Leave empty to not publish"
+                                  />
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-2">
+                                <input
+                                  type="checkbox"
+                                  id={`showResult-${agent.id}`}
+                                  checked={agent.showResult}
+                                  onChange={(e) => updateAgent(agent.id, 'showResult', e.target.checked)}
+                                  className="w-4 h-4 text-purple-600 focus:ring-purple-500 border-gray-300 rounded"
+                                />
+                                <label htmlFor={`showResult-${agent.id}`} className="text-sm font-medium text-gray-700">
+                                  Show result in Final Result view
+                                </label>
+                              </div>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </div>
+
                     {/* Data Sources */}
                     <div className="bg-white rounded-lg shadow p-4">
                       <div className="flex justify-between items-center mb-4">
@@ -670,132 +796,6 @@
                                   onChange={(e) => handleFileUpload(ds.id, e)}
                                   className="w-full text-xs file:mr-4 file:py-2 file:px-4 file:rounded file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
                                 />
-                              </div>
-                            </div>
-                          ))
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Agents */}
-                    <div className="bg-white rounded-lg shadow p-4">
-                      <div className="flex justify-between items-center mb-4">
-                        <h2 className="text-lg font-semibold text-gray-700">Agents ({agents.length})</h2>
-                        <button
-                          onClick={addAgent}
-                          className="bg-purple-600 hover:bg-purple-700 text-white px-4 py-2 rounded-lg flex items-center gap-2 transition-colors"
-                        >
-                          <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
-                          </svg>
-                          Add Agent
-                        </button>
-                      </div>
-
-                      <div className="space-y-4 max-h-[600px] overflow-y-auto">
-                        {agents.length === 0 ? (
-                          <p className="text-gray-500 text-center py-8">No agents configured. Click "Add Agent" to start.</p>
-                        ) : (
-                          agents.map((agent) => (
-                            <div key={agent.id} className="border border-gray-200 rounded-lg p-4 space-y-3 bg-gray-50">
-                              <div className="flex justify-between items-start">
-                                <input
-                                  type="text"
-                                  value={agent.title}
-                                  onChange={(e) => updateAgent(agent.id, 'title', e.target.value)}
-                                  className="text-lg font-semibold border-b-2 border-transparent hover:border-purple-300 focus:border-purple-500 outline-none bg-transparent"
-                                  placeholder="Agent Title"
-                                />
-                                <button
-                                  onClick={() => removeAgent(agent.id)}
-                                  className="text-red-500 hover:text-red-700"
-                                >
-                                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                                  </svg>
-                                </button>
-                              </div>
-
-                              {agent.model === 'PROLOG' ? (
-                                <>
-                                  <div>
-                                    <label className="block text-xs font-medium text-gray-600 mb-1">Facts/Rules</label>
-                                    <textarea
-                                      value={agent.factsRules || ''}
-                                      onChange={(e) => updateAgent(agent.id, 'factsRules', e.target.value)}
-                                      className="w-full h-24 p-2 border border-gray-300 rounded text-sm font-mono focus:ring-2 focus:ring-purple-500"
-                                      placeholder="Prolog facts and rules. E.g., parent(john, mary)."
-                                    />
-                                  </div>
-                                  <div>
-                                    <label className="block text-xs font-medium text-gray-600 mb-1">Query</label>
-                                    <textarea
-                                      value={agent.query || ''}
-                                      onChange={(e) => updateAgent(agent.id, 'query', e.target.value)}
-                                      className="w-full h-20 p-2 border border-gray-300 rounded text-sm font-mono focus:ring-2 focus:ring-purple-500"
-                                      placeholder="Prolog query. E.g., parent(john, X)."
-                                    />
-                                  </div>
-                                </>
-                              ) : (
-                                <div>
-                                  <label className="block text-xs font-medium text-gray-600 mb-1">Prompt Template</label>
-                                  <textarea
-                                    value={agent.prompt}
-                                    onChange={(e) => updateAgent(agent.id, 'prompt', e.target.value)}
-                                    className="w-full h-24 p-2 border border-gray-300 rounded text-sm font-mono focus:ring-2 focus:ring-purple-500"
-                                    placeholder="Use {input} and data source labels (case insensitive)"
-                                  />
-                                </div>
-                              )}
-
-                              <div>
-                                <label className="block text-xs font-medium text-gray-600 mb-1">Model</label>
-                                <select
-                                  value={agent.model}
-                                  onChange={(e) => updateAgent(agent.id, 'model', e.target.value)}
-                                  className="w-full p-2 border border-gray-300 rounded text-sm focus:ring-2 focus:ring-purple-500"
-                                >
-                                  {models.map(model => (
-                                    <option key={model} value={model}>{model}</option>
-                                  ))}
-                                </select>
-                              </div>
-
-                              <div className="grid grid-cols-2 gap-2">
-                                <div>
-                                  <label className="block text-xs font-medium text-gray-600 mb-1">Subscribe Topic (case insensitive)</label>
-                                  <input
-                                    type="text"
-                                    value={agent.subscribeTopic}
-                                    onChange={(e) => updateAgent(agent.id, 'subscribeTopic', e.target.value)}
-                                    className="w-full p-2 border border-gray-300 rounded text-sm focus:ring-2 focus:ring-purple-500"
-                                    placeholder="e.g., START"
-                                  />
-                                </div>
-                                <div>
-                                  <label className="block text-xs font-medium text-gray-600 mb-1">Publish Topic (optional, case insensitive)</label>
-                                  <input
-                                    type="text"
-                                    value={agent.publishTopic}
-                                    onChange={(e) => updateAgent(agent.id, 'publishTopic', e.target.value)}
-                                    className="w-full p-2 border border-gray-300 rounded text-sm focus:ring-2 focus:ring-purple-500"
-                                    placeholder="Leave empty to not publish"
-                                  />
-                                </div>
-                              </div>
-
-                              <div className="flex items-center gap-2">
-                                <input
-                                  type="checkbox"
-                                  id={`showResult-${agent.id}`}
-                                  checked={agent.showResult}
-                                  onChange={(e) => updateAgent(agent.id, 'showResult', e.target.checked)}
-                                  className="w-4 h-4 text-purple-600 focus:ring-purple-500 border-gray-300 rounded"
-                                />
-                                <label htmlFor={`showResult-${agent.id}`} className="text-sm font-medium text-gray-700">
-                                  Show result in Final Result view
-                                </label>
                               </div>
                             </div>
                           ))
