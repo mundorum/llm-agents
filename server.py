@@ -23,6 +23,15 @@ except ImportError:
     TRANSFORMERS_AVAILABLE = False
     print("Warning: transformers not available, NER models will not work")
 
+# Import PySwip for Prolog agent
+try:
+    from pyswip import Prolog
+    PYSWIP_AVAILABLE = True
+except Exception as e:
+    PYSWIP_AVAILABLE = False
+    print(f"Warning: PySwip not available or SWI-Prolog not installed. Prolog agent will not work. Error: {e}")
+
+
 app = FastAPI(title="Pub/Sub Multi-Agent System")
 
 db_ready = False
@@ -188,6 +197,12 @@ def is_sql_agent(model_name: str) -> bool:
     """Check if the model is SQL agent"""
     return model_name.upper() == "SQL"
 
+# Check if model is Prolog agent
+def is_prolog_agent(model_name: str) -> bool:
+    """Check if the model is Prolog agent"""
+    return model_name.upper() == "PROLOG"
+
+
 # Format NER output for display
 def format_ner_result(text: str, entities: List[Dict]) -> str:
     """Format NER entities for human-readable display"""
@@ -249,7 +264,83 @@ def execute_sql_query(sql: str) -> tuple[str, Optional[Dict]]:
         error_msg = f"SQL execution failed: {str(e)}"
         return json.dumps({"error": error_msg}), None
 
+
+def clean_prolog_value(val):
+    if isinstance(val, bytes):
+        return val.decode('utf-8')
+    elif isinstance(val, list):
+        return [clean_prolog_value(item) for item in val]
+    elif isinstance(val, dict):
+        return {k: clean_prolog_value(v) for k, v in val.items()}
+    elif type(val).__name__ in ('Atom', 'Functor', 'Variable'):
+        return str(val)
+    else:
+        return val
+
+def execute_prolog_query(prolog_text: str) -> tuple[str, Optional[Dict]]:
+    """Parse and execute Prolog rules/facts and queries using PySwip"""
+    if not PYSWIP_AVAILABLE:
+        error_msg = "Prolog execution failed: PySwip is not available or SWI-Prolog is not installed on the system."
+        return json.dumps({"error": error_msg}), None
+
+    try:
+        import tempfile
+        # Parse lines to separate facts/rules from the query starting with `?-`
+        lines = prolog_text.splitlines()
+        facts_rules_lines = []
+        query_text = None
+
+        for line in lines:
+            stripped = line.strip()
+            if not stripped:
+                continue
+            if stripped.startswith("?-"):
+                # Extract the query, strip the prefix and any trailing dot
+                query_part = stripped[2:].strip()
+                if query_part.endswith("."):
+                    query_part = query_part[:-1].strip()
+                query_text = query_part
+            else:
+                facts_rules_lines.append(line)
+
+        if not query_text:
+            return json.dumps({"error": "Prolog execution failed: No query starting with `?-` found in the prompt."}), None
+
+        facts_rules_text = "\n".join(facts_rules_lines)
+
+        # Write facts and rules to a temp file and consult it
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.pl', delete=False) as f:
+            f.write(facts_rules_text)
+            temp_path = f.name
+
+        try:
+            prolog = Prolog()
+            safe_path = temp_path.replace('\\', '/')
+            # Consult the temporary file
+            list(prolog.query(f"consult('{safe_path}')"))
+            
+            # Execute query
+            solutions = list(prolog.query(query_text))
+            
+            # Clean up the output to be JSON-serializable
+            cleaned_solutions = [clean_prolog_value(sol) for sol in solutions]
+            
+            formatted_result = {
+                "solutions": cleaned_solutions,
+                "solution_count": len(solutions)
+            }
+            return json.dumps(formatted_result, indent=2), formatted_result
+        finally:
+            try:
+                os.remove(temp_path)
+            except OSError:
+                pass
+    except Exception as e:
+        error_msg = f"Prolog execution failed: {str(e)}"
+        return json.dumps({"error": error_msg}), None
+
 # Process NER with transformers pipeline
+
 def process_ner(text: str, model_name: str) -> tuple[str, List[Dict]]:
     """Process text with NER pipeline and return JSON + formatted entities"""
     try:
@@ -315,7 +406,22 @@ async def execute_agent(agent: Agent, input_content: str, data_sources: List[Dat
         # Return JSON result, query result dict, and the SQL that was executed
         return json_result, None, sql_query
         
+    elif is_prolog_agent(agent.model):
+        # Prolog agent: rendered prompt IS the Prolog rules + query
+        prolog_code = prompt_text.strip()
+        
+        # If prompt is empty, use input content as Prolog code
+        if not prolog_code:
+            prolog_code = input_content
+            
+        # Execute Prolog query
+        json_result, query_result = execute_prolog_query(prolog_code)
+        
+        # Return JSON result, None, and the Prolog code that was executed
+        return json_result, None, prolog_code
+        
     elif is_ner_model(agent.model):
+
         # For NER models, the rendered prompt IS the text to analyze
         text_to_analyze = prompt_text
         
@@ -504,6 +610,16 @@ async def execute_pipeline(request: ExecutionRequest) -> AsyncGenerator[str, Non
                             yield create_event("sql_result",
                                              sql=analyzed_text,
                                              rows=result_dict["row_count"])
+
+                    # Special handling for Prolog agents
+                    if is_prolog_agent(agent.model) and analyzed_text:
+                        # analyzed_text contains the Prolog code that was executed
+                        result_dict = json.loads(result) if not result.startswith("{\"error\"") else {"error": "Query failed"}
+                        if "solution_count" in result_dict:
+                            yield create_event("prolog_result",
+                                             code=analyzed_text,
+                                             solutions=result_dict["solution_count"])
+
 
                     # If agent wants to show result, send it to frontend
                     if agent.show_result:

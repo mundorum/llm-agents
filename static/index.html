@@ -34,7 +34,8 @@
             "deepseek-coder:1.3b",
             "samrawal/bert-base-uncased_clinical-ner",
             "OpenMed/OpenMed-NER-AnatomyDetect-BioPatient-108M",
-            "SQL"
+            "SQL",
+            "PROLOG"
           ];
 
           const viewDefinitions = {
@@ -427,6 +428,8 @@
                         addLog(`Output: ${data.content.substring(0, 200)}${data.content.length > 200 ? '...' : ''}`, 'info');
                       } else if (data.type === 'sql_result') {
                         addLog(`SQL Query executed: ${data.rows} rows returned`, 'success');
+                      } else if (data.type === 'prolog_result') {
+                        addLog(`Prolog query executed: ${data.solutions} solutions returned`, 'success');
                       } else if (data.type === 'agent_completed') {
                         addLog(`Agent "${data.agent}" completed`, 'success');
                       } else if (data.type === 'show_result') {
