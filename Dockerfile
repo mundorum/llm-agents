@@ -2,10 +2,11 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
-# Install system dependencies including zstd for Ollama
+# Install system dependencies including zstd for Ollama and swi-prolog
 RUN apt-get update && apt-get install -y \
     curl \
     zstd \
+    swi-prolog \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Ollama
