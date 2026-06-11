@@ -126,6 +126,8 @@
               id: Date.now(),
               title: `Agent ${agents.length + 1}`,
               prompt: '',
+              factsRules: '',
+              query: '',
               model: 'phi4-mini',
               subscribeTopic: '',
               publishTopic: '',
@@ -233,6 +235,8 @@
               agents: agents.map(a => ({
                 title: a.title,
                 prompt: a.prompt,
+                factsRules: a.factsRules || '',
+                query: a.query || '',
                 model: a.model,
                 subscribeTopic: a.subscribeTopic,
                 publishTopic: a.publishTopic,
@@ -304,7 +308,9 @@
                 const loadedAgents = config.agents.map(a => ({
                   id: Date.now() + Math.random(),
                   title: a.title,
-                  prompt: a.prompt,
+                  prompt: a.prompt || '',
+                  factsRules: a.factsRules || '',
+                  query: a.query || '',
                   model: a.model,
                   subscribeTopic: a.subscribeTopic,
                   publishTopic: a.publishTopic || '',
@@ -369,6 +375,8 @@
                   agents: agents.map(a => ({
                     title: a.title,
                     prompt: a.prompt,
+                    facts_rules: a.factsRules || '',
+                    query: a.query || '',
                     model: a.model,
                     subscribe_topic: a.subscribeTopic,
                     publish_topic: a.publishTopic || null,
@@ -708,15 +716,38 @@
                                 </button>
                               </div>
 
-                              <div>
-                                <label className="block text-xs font-medium text-gray-600 mb-1">Prompt Template</label>
-                                <textarea
-                                  value={agent.prompt}
-                                  onChange={(e) => updateAgent(agent.id, 'prompt', e.target.value)}
-                                  className="w-full h-24 p-2 border border-gray-300 rounded text-sm font-mono focus:ring-2 focus:ring-purple-500"
-                                  placeholder="Use {input} and data source labels (case insensitive)"
-                                />
-                              </div>
+                              {agent.model === 'PROLOG' ? (
+                                <>
+                                  <div>
+                                    <label className="block text-xs font-medium text-gray-600 mb-1">Facts/Rules</label>
+                                    <textarea
+                                      value={agent.factsRules || ''}
+                                      onChange={(e) => updateAgent(agent.id, 'factsRules', e.target.value)}
+                                      className="w-full h-24 p-2 border border-gray-300 rounded text-sm font-mono focus:ring-2 focus:ring-purple-500"
+                                      placeholder="Prolog facts and rules. E.g., parent(john, mary)."
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-xs font-medium text-gray-600 mb-1">Query</label>
+                                    <textarea
+                                      value={agent.query || ''}
+                                      onChange={(e) => updateAgent(agent.id, 'query', e.target.value)}
+                                      className="w-full h-20 p-2 border border-gray-300 rounded text-sm font-mono focus:ring-2 focus:ring-purple-500"
+                                      placeholder="Prolog query. E.g., parent(john, X)."
+                                    />
+                                  </div>
+                                </>
+                              ) : (
+                                <div>
+                                  <label className="block text-xs font-medium text-gray-600 mb-1">Prompt Template</label>
+                                  <textarea
+                                    value={agent.prompt}
+                                    onChange={(e) => updateAgent(agent.id, 'prompt', e.target.value)}
+                                    className="w-full h-24 p-2 border border-gray-300 rounded text-sm font-mono focus:ring-2 focus:ring-purple-500"
+                                    placeholder="Use {input} and data source labels (case insensitive)"
+                                  />
+                                </div>
+                              )}
 
                               <div>
                                 <label className="block text-xs font-medium text-gray-600 mb-1">Model</label>

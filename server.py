@@ -66,11 +66,13 @@ class DataSource(BaseModel):
 
 class Agent(BaseModel):
     title: str
-    prompt: str
+    prompt: Optional[str] = ""
     model: str
     subscribe_topic: str
     publish_topic: Optional[str] = None
     show_result: bool = False
+    facts_rules: Optional[str] = ""
+    query: Optional[str] = ""
 
 class ExecutionRequest(BaseModel):
     data_sources: List[DataSource]
@@ -277,40 +279,28 @@ def clean_prolog_value(val):
     else:
         return val
 
-def execute_prolog_query(prolog_text: str) -> tuple[str, Optional[Dict]]:
-    """Parse and execute Prolog rules/facts and queries using PySwip"""
+def execute_prolog_query(facts_rules: str, query: str) -> tuple[str, Optional[Dict]]:
+    """Execute Prolog rules/facts and queries using PySwip"""
     if not PYSWIP_AVAILABLE:
         error_msg = "Prolog execution failed: PySwip is not available or SWI-Prolog is not installed on the system."
         return json.dumps({"error": error_msg}), None
 
     try:
         import tempfile
-        # Parse lines to separate facts/rules from the query starting with `?-`
-        lines = prolog_text.splitlines()
-        facts_rules_lines = []
-        query_text = None
-
-        for line in lines:
-            stripped = line.strip()
-            if not stripped:
-                continue
-            if stripped.startswith("?-"):
-                # Extract the query, strip the prefix and any trailing dot
-                query_part = stripped[2:].strip()
-                if query_part.endswith("."):
-                    query_part = query_part[:-1].strip()
-                query_text = query_part
-            else:
-                facts_rules_lines.append(line)
+        
+        # Extract query text and strip ?- prefix if present
+        query_text = query.strip()
+        if query_text.startswith("?-"):
+            query_text = query_text[2:].strip()
+        if query_text.endswith("."):
+            query_text = query_text[:-1].strip()
 
         if not query_text:
-            return json.dumps({"error": "Prolog execution failed: No query starting with `?-` found in the prompt."}), None
-
-        facts_rules_text = "\n".join(facts_rules_lines)
+            return json.dumps({"error": "Prolog execution failed: No query specified."}), None
 
         # Write facts and rules to a temp file and consult it
         with tempfile.NamedTemporaryFile(mode='w', suffix='.pl', delete=False) as f:
-            f.write(facts_rules_text)
+            f.write(facts_rules)
             temp_path = f.name
 
         try:
@@ -407,18 +397,48 @@ async def execute_agent(agent: Agent, input_content: str, data_sources: List[Dat
         return json_result, None, sql_query
         
     elif is_prolog_agent(agent.model):
-        # Prolog agent: rendered prompt IS the Prolog rules + query
-        prolog_code = prompt_text.strip()
-        
-        # If prompt is empty, use input content as Prolog code
-        if not prolog_code:
-            prolog_code = input_content
+        facts_rules_text = agent.facts_rules if agent.facts_rules else ""
+        query_text = agent.query if agent.query else ""
+
+        # Fallback for backward compatibility if new fields are not populated
+        if not facts_rules_text.strip() and not query_text.strip():
+            fallback_code = prompt_text.strip()
+            if not fallback_code:
+                fallback_code = input_content
+            lines = fallback_code.splitlines()
+            facts_rules_lines = []
+            parsed_query = ""
+            for line in lines:
+                stripped = line.strip()
+                if not stripped:
+                    continue
+                if stripped.startswith("?-"):
+                    parsed_query = stripped[2:].strip()
+                    if parsed_query.endswith("."):
+                        parsed_query = parsed_query[:-1].strip()
+                else:
+                    facts_rules_lines.append(line)
+            facts_rules_text = "\n".join(facts_rules_lines)
+            query_text = parsed_query
+        else:
+            # Replace standard placeholders (case insensitive)
+            facts_rules_text = replace_case_insensitive(facts_rules_text, "{input}", input_content)
+            facts_rules_text = replace_case_insensitive(facts_rules_text, "{question}", user_question)
+            
+            query_text = replace_case_insensitive(query_text, "{input}", input_content)
+            query_text = replace_case_insensitive(query_text, "{question}", user_question)
+            
+            # Replace data source placeholders (case insensitive)
+            for ds in data_sources:
+                placeholder = "{" + ds.label + "}"
+                facts_rules_text = replace_case_insensitive(facts_rules_text, placeholder, ds.content)
+                query_text = replace_case_insensitive(query_text, placeholder, ds.content)
             
         # Execute Prolog query
-        json_result, query_result = execute_prolog_query(prolog_code)
+        json_result, query_result = execute_prolog_query(facts_rules_text, query_text)
         
-        # Return JSON result, None, and the Prolog code that was executed
-        return json_result, None, prolog_code
+        combined_code = f"% Facts & Rules:\n{facts_rules_text}\n\n% Query:\n?- {query_text}."
+        return json_result, None, combined_code
         
     elif is_ner_model(agent.model):
 
