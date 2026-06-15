@@ -203,6 +203,11 @@ def is_prolog_agent(model_name: str) -> bool:
     """Check if the model is Prolog agent"""
     return model_name.upper() == "PROLOG"
 
+# Check if model is NER-to-Prolog converter agent
+def is_ner_to_prolog_agent(model_name: str) -> bool:
+    """Check if the model is NER-to-Prolog converter agent"""
+    return model_name.upper() == "NER2PROLOG"
+
 
 # Format NER output for display
 def format_ner_result(text: str, entities: List[Dict]) -> str:
@@ -358,6 +363,28 @@ def process_ner(text: str, model_name: str) -> tuple[str, List[Dict]]:
         error_msg = f"NER processing failed: {str(e)}"
         return json.dumps({"error": error_msg}), []
 
+# Convert NER JSON to Prolog facts
+def convert_ner_to_prolog(ner_json: str) -> tuple[str, str]:
+    """Convert NER JSON output to Prolog entity facts"""
+    try:
+        data = json.loads(ner_json)
+        entities = data.get("entities", [])
+
+        facts = []
+        for i, entity in enumerate(entities):
+            text = entity.get("text", "").replace("'", "\\'")
+            entity_type = entity.get("entity_type", "").replace("'", "\\'")
+            start = entity.get("start", 0)
+            end = entity.get("end", 0)
+            score = round(entity.get("score", 0.0), 4)
+            facts.append(f"entity({i}, '{entity_type}', '{text}', {start}, {end}, {score}).")
+
+        prolog_facts = "\n".join(facts)
+        result = {"prolog_facts": prolog_facts, "fact_count": len(facts)}
+        return json.dumps(result, indent=2), prolog_facts
+    except Exception as e:
+        return json.dumps({"error": str(e)}), ""
+
 # Execute agent
 async def execute_agent(agent: Agent, input_content: str, data_sources: List[DataSource], user_question: str) -> tuple[str, Optional[List[Dict]], Optional[str]]:
     """Execute a single agent with the given input. Returns (result, entities, analyzed_text) where entities is for NER models."""
@@ -459,6 +486,13 @@ async def execute_agent(agent: Agent, input_content: str, data_sources: List[Dat
         packaged_json = json.dumps(packaged_result, indent=2)
         
         return packaged_json, entities, text_to_analyze
+
+    elif is_ner_to_prolog_agent(agent.model):
+        # Input is NER JSON; if the rendered prompt is empty, fall back to raw input
+        ner_json = prompt_text.strip() if prompt_text.strip() else input_content
+        json_result, prolog_facts = convert_ner_to_prolog(ner_json)
+        return json_result, None, prolog_facts
+
     else:
         # Regular LLM processing
         llm = get_llm(agent.model)
@@ -644,6 +678,14 @@ async def execute_pipeline(request: ExecutionRequest) -> AsyncGenerator[str, Non
                             yield create_event("prolog_result",
                                              code=analyzed_text,
                                              solutions=result_dict["solution_count"])
+
+                    # Special handling for NER-to-Prolog agents
+                    if is_ner_to_prolog_agent(agent.model) and analyzed_text:
+                        result_dict = json.loads(result) if not result.startswith("{\"error\"") else {"error": "Conversion failed"}
+                        if "fact_count" in result_dict:
+                            yield create_event("ner_to_prolog_result",
+                                             facts=analyzed_text,
+                                             fact_count=result_dict["fact_count"])
 
 
                     # Publish result to agent's publish topic (if specified)
