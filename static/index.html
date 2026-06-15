@@ -1114,7 +1114,7 @@
                               </div>
                             )}
 
-                            {/* NER View: Highlighted Text / Entities List / Raw tabs */}
+                            {/* NER View: Highlighted Text / Entities List / By Type / Raw tabs */}
                             {view.type === 'ner' && (() => {
                               // Build a stable color palette per entity type
                               const NER_COLORS = [
@@ -1129,10 +1129,15 @@
                                 { bg: '#e8f5e9', color: '#1b5e20', border: '#43a047' },
                                 { bg: '#fbe9e7', color: '#bf360c', border: '#ff7043' },
                               ];
-                              const entityTypes = [...new Set((view.entities || []).map(e => (e.label || e.entity_group || e.type || 'ENT').toUpperCase()))];
+
+                              // entity_type is now the first priority in label resolution
+                              const getLabel = (e) => (e.entity_type || e.label || e.entity_group || e.type || 'ENT').toUpperCase();
+
+                              const entityTypes = [...new Set((view.entities || []).map(getLabel))];
                               const typeColorMap = {};
                               entityTypes.forEach((t, i) => { typeColorMap[t] = NER_COLORS[i % NER_COLORS.length]; });
 
+                              // Build highlighted text parts (React elements)
                               const buildHighlightedHtml = () => {
                                 const text = view.content || '';
                                 const entities = [...(view.entities || [])].sort((a, b) => (a.start || 0) - (b.start || 0));
@@ -1142,7 +1147,7 @@
                                 entities.forEach((entity, idx) => {
                                   const start = entity.start;
                                   const end = entity.end;
-                                  const label = (entity.label || entity.entity_group || entity.type || 'ENT').toUpperCase();
+                                  const label = getLabel(entity);
                                   const word = entity.word || entity.text || '';
                                   const clr = typeColorMap[label] || NER_COLORS[0];
                                   if (start !== undefined && end !== undefined && start >= lastIdx) {
@@ -1155,10 +1160,9 @@
                                     );
                                     lastIdx = end;
                                   } else if (start === undefined) {
-                                    // No position info – just render as a tag
                                     const clr2 = typeColorMap[label] || NER_COLORS[0];
                                     parts.push(
-                                      <span key={`ent-${idx}`} style={{ display:'inline-block', position:'relative', marginTop:'18px', marginLeft:'2px', marginRight:'2px' }}>
+                                      <span key={`tag-${idx}`} style={{ display:'inline-block', position:'relative', marginTop:'18px', marginLeft:'2px', marginRight:'2px' }}>
                                         <span style={{ fontSize:'0.65em', position:'absolute', top:'-16px', left:'0', fontWeight:'700', textTransform:'uppercase', color: clr2.color, whiteSpace:'nowrap' }}>{label}</span>
                                         <span style={{ background: clr2.bg, color: clr2.color, padding:'2px 7px', borderRadius:'4px', fontWeight:'500', border:`1px solid ${clr2.border}` }}>{word}</span>
                                       </span>
@@ -1169,23 +1173,52 @@
                                 return parts;
                               };
 
+                              // Aggregate: group entities by type, collect unique words + total count
+                              const buildAggregated = () => {
+                                const groups = {};
+                                (view.entities || []).forEach(entity => {
+                                  const label = getLabel(entity);
+                                  const word = (entity.word || entity.text || '').trim();
+                                  if (!groups[label]) groups[label] = { count: 0, words: new Map() };
+                                  groups[label].count++;
+                                  if (word) {
+                                    const existing = groups[label].words.get(word) || { count: 0, score: null };
+                                    existing.count++;
+                                    if (entity.score !== undefined && (existing.score === null || entity.score > existing.score)) {
+                                      existing.score = entity.score;
+                                    }
+                                    groups[label].words.set(word, existing);
+                                  }
+                                });
+                                return groups;
+                              };
+
                               const tab = view.nerTab || 'highlighted';
+
+                              // Full JSON for Raw tab
+                              const rawJson = (() => {
+                                try {
+                                  const parsed = JSON.parse(view.content || 'null');
+                                  if (parsed && typeof parsed === 'object') return JSON.stringify(parsed, null, 2);
+                                } catch (_) {}
+                                return JSON.stringify({ text: view.content || '', entities: view.entities || [] }, null, 2);
+                              })();
+
                               return (
                                 <div className="space-y-2">
                                   {/* Tab bar */}
                                   <div className="inline-flex rounded border border-gray-300 overflow-hidden">
-                                    {[['highlighted','Highlighted Text'],['list','Entities List'],['raw','Raw']].map(([key, label]) => (
+                                    {[['highlighted','Highlighted Text'],['list','Entities List'],['aggregated','By Type'],['raw','Raw']].map(([key, lbl]) => (
                                       <button key={key}
                                         onClick={() => updateView(view.id, 'nerTab', key)}
                                         className={`px-3 py-1.5 text-sm border-l border-gray-300 first:border-l-0 ${tab === key ? 'bg-yellow-500 text-white' : 'bg-white text-gray-700 hover:bg-gray-50'}`}
-                                      >{label}</button>
+                                      >{lbl}</button>
                                     ))}
                                   </div>
 
                                   {/* Highlighted Text tab */}
                                   {tab === 'highlighted' && (
                                     <div>
-                                      {/* Legend */}
                                       {entityTypes.length > 0 && (
                                         <div className="flex flex-wrap gap-3 mb-2 p-2 bg-white rounded border border-gray-200">
                                           {entityTypes.map(t => {
@@ -1200,7 +1233,7 @@
                                         </div>
                                       )}
                                       <div className="p-4 border border-gray-300 rounded-lg bg-white overflow-auto resize-y min-h-[8rem]" style={{ lineHeight: '2.4', fontSize: '1em' }}>
-                                        {(view.content || view.entities?.length > 0) ? buildHighlightedHtml() : (
+                                        {(view.content || (view.entities && view.entities.length > 0)) ? buildHighlightedHtml() : (
                                           <p className="text-gray-400 italic">{viewDefinitions.ner.emptyText}</p>
                                         )}
                                       </div>
@@ -1213,13 +1246,13 @@
                                       {view.entities && view.entities.length > 0 ? (
                                         <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fill,minmax(260px,1fr))', gap:'10px' }}>
                                           {view.entities.map((entity, idx) => {
-                                            const label = (entity.label || entity.entity_group || entity.type || 'ENT').toUpperCase();
+                                            const label = getLabel(entity);
                                             const clr = typeColorMap[label] || NER_COLORS[0];
                                             const word = entity.word || entity.text || '';
                                             return (
-                                              <div key={idx} style={{ background:'white', borderRadius:'6px', padding:'10px 12px', borderLeft:`4px solid ${clr.border}`, border:`1px solid #e5e7eb`, borderLeftWidth:'4px', borderLeftColor: clr.border }}>
+                                              <div key={idx} style={{ background:'white', borderRadius:'6px', padding:'10px 12px', border:`1px solid #e5e7eb`, borderLeftWidth:'4px', borderLeftColor: clr.border, borderLeftStyle:'solid' }}>
                                                 <strong className="block text-gray-800 text-sm mb-1">{word}</strong>
-                                                <span className="block text-xs" style={{ color: clr.color, fontWeight:'600' }}>{label}</span>
+                                                <span className="block text-xs font-semibold" style={{ color: clr.color }}>{label}</span>
                                                 {entity.score !== undefined && <span className="block text-xs text-gray-500">Score: {(entity.score * 100).toFixed(1)}%</span>}
                                                 {entity.start !== undefined && <span className="block text-xs text-gray-400">Position: {entity.start}–{entity.end}</span>}
                                               </div>
@@ -1232,12 +1265,48 @@
                                     </div>
                                   )}
 
-                                  {/* Raw tab */}
+                                  {/* By Type (Aggregated) tab */}
+                                  {tab === 'aggregated' && (() => {
+                                    const groups = buildAggregated();
+                                    const groupKeys = Object.keys(groups);
+                                    return (
+                                      <div className="overflow-auto resize-y min-h-[8rem] max-h-[32rem] space-y-3">
+                                        {groupKeys.length > 0 ? groupKeys.map(label => {
+                                          const grp = groups[label];
+                                          const clr = typeColorMap[label] || NER_COLORS[0];
+                                          const uniqueWords = [...grp.words.entries()].sort((a, b) => b[1].count - a[1].count);
+                                          return (
+                                            <div key={label} style={{ background:'white', borderRadius:'8px', border:`1px solid #e5e7eb`, overflow:'hidden' }}>
+                                              {/* Group header */}
+                                              <div style={{ background: clr.bg, borderBottom:`1px solid ${clr.border}`, padding:'8px 14px', display:'flex', alignItems:'center', justifyContent:'space-between' }}>
+                                                <span style={{ fontWeight:'700', fontSize:'0.85em', textTransform:'uppercase', color: clr.color }}>{label}</span>
+                                                <span style={{ background: clr.border, color:'white', borderRadius:'999px', padding:'1px 9px', fontSize:'0.75em', fontWeight:'700' }}>{grp.count}</span>
+                                              </div>
+                                              {/* Words */}
+                                              <div style={{ padding:'10px 14px', display:'flex', flexWrap:'wrap', gap:'6px' }}>
+                                                {uniqueWords.map(([word, meta]) => (
+                                                  <span key={word} title={meta.score !== null ? `Best score: ${(meta.score*100).toFixed(1)}%` : undefined}
+                                                    style={{ background: clr.bg, color: clr.color, border:`1px solid ${clr.border}`, borderRadius:'4px', padding:'2px 8px', fontSize:'0.85em', fontWeight:'500', display:'inline-flex', alignItems:'center', gap:'5px' }}>
+                                                    {word}
+                                                    {meta.count > 1 && <span style={{ background: clr.border, color:'white', borderRadius:'999px', padding:'0 5px', fontSize:'0.7em', fontWeight:'700' }}>×{meta.count}</span>}
+                                                  </span>
+                                                ))}
+                                              </div>
+                                            </div>
+                                          );
+                                        }) : (
+                                          <p className="text-gray-400 italic p-3">{view.content ? 'No structured entities available.' : viewDefinitions.ner.emptyText}</p>
+                                        )}
+                                      </div>
+                                    );
+                                  })()}
+
+                                  {/* Raw tab – full JSON */}
                                   {tab === 'raw' && (
                                     <textarea
-                                      value={view.content || ''}
+                                      value={rawJson}
                                       readOnly
-                                      className="w-full h-48 p-3 border border-gray-300 rounded-lg text-sm bg-yellow-50 focus:outline-none overflow-auto resize-y font-mono"
+                                      className="w-full h-64 p-3 border border-gray-300 rounded-lg text-xs bg-yellow-50 focus:outline-none overflow-auto resize-y font-mono"
                                       placeholder={viewDefinitions.ner.emptyText}
                                     />
                                   )}
