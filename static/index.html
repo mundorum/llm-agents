@@ -56,10 +56,10 @@
                     type: view.type,
                     title: view.title || (view.type === 'logs' ? 'Execution Log' : view.type === 'textual' ? 'Textual Result' : 'NER Result'),
                     subscribeTopic: view.subscribeTopic || '',
-                    content: '',
-                    entities: [],
+                    content: view.savedContent || '',
+                    entities: view.savedEntities || [],
                     renderMode: 'raw',
-                    nerTab: 'raw',
+                    nerTab: 'highlighted',
                     visible: view.visible !== false
                   })).filter(view => viewDefinitions[view.type]);
                   setViews(loadedViews);
@@ -274,7 +274,7 @@
               content: '',
               entities: [],
               renderMode: 'raw',
-              nerTab: 'raw',
+              nerTab: 'highlighted',
               visible: true 
             }];
             setViews(nextViews);
@@ -356,6 +356,14 @@
 
             // Add results if checkbox is checked
             if (saveResults) {
+              config.views = views.map(view => ({
+                type: view.type,
+                title: view.title || '',
+                subscribeTopic: view.subscribeTopic || '',
+                visible: view.visible !== false,
+                savedContent: view.content || '',
+                savedEntities: view.entities || []
+              }));
               config.results = {
                 executionLog: logs
               };
@@ -393,10 +401,10 @@
                   type: view.type,
                   title: view.title || (view.type === 'logs' ? 'Execution Log' : view.type === 'textual' ? 'Textual Result' : 'NER Result'),
                   subscribeTopic: view.subscribeTopic || '',
-                  content: '',
-                  entities: [],
+                  content: view.savedContent || '',
+                  entities: view.savedEntities || [],
                   renderMode: 'raw',
-                  nerTab: 'raw',
+                  nerTab: 'highlighted',
                   visible: view.visible !== false
                 })).filter(view => viewDefinitions[view.type]);
                 setViews(loadedViews);
@@ -1106,55 +1114,136 @@
                               </div>
                             )}
 
-                            {/* NER View: Raw / Structured tabs */}
-                            {view.type === 'ner' && (
-                              <div className="space-y-2">
-                                <div className="inline-flex rounded border border-gray-300 overflow-hidden">
-                                  <button
-                                    onClick={() => updateView(view.id, 'nerTab', 'raw')}
-                                    className={`px-3 py-1.5 text-sm ${(view.nerTab || 'raw') === 'raw' ? 'bg-yellow-500 text-white' : 'bg-white text-gray-700 hover:bg-gray-50'}`}
-                                  >
-                                    Raw
-                                  </button>
-                                  <button
-                                    onClick={() => updateView(view.id, 'nerTab', 'structured')}
-                                    className={`px-3 py-1.5 text-sm border-l border-gray-300 ${(view.nerTab || 'raw') === 'structured' ? 'bg-yellow-500 text-white' : 'bg-white text-gray-700 hover:bg-gray-50'}`}
-                                  >
-                                    Structured
-                                  </button>
-                                </div>
-                                {(view.nerTab || 'raw') === 'raw' ? (
-                                  <textarea
-                                    value={view.content || ''}
-                                    readOnly
-                                    className="w-full h-48 p-3 border border-gray-300 rounded-lg text-sm bg-yellow-50 focus:outline-none overflow-auto resize-y font-mono"
-                                    placeholder={viewDefinitions.ner.emptyText}
-                                  />
-                                ) : (
-                                  <div className="w-full min-h-[12rem] p-3 border border-gray-300 rounded-lg text-sm bg-yellow-50 overflow-auto resize-y">
-                                    {view.entities && view.entities.length > 0 ? (
-                                      <div className="space-y-1">
-                                        {view.entities.map((entity, idx) => (
-                                          <div key={idx} className="flex items-center gap-2 p-2 bg-yellow-100 rounded border border-yellow-200">
-                                            <span className="inline-block px-2 py-0.5 bg-yellow-500 text-white text-xs font-bold rounded shrink-0">
-                                              {entity.label || entity.entity_group || entity.type || 'ENT'}
-                                            </span>
-                                            <span className="font-mono text-gray-800 text-xs flex-1">{entity.word || entity.text || JSON.stringify(entity)}</span>
-                                            {entity.score !== undefined && (
-                                              <span className="text-xs text-gray-500 shrink-0">{(entity.score * 100).toFixed(1)}%</span>
-                                            )}
-                                          </div>
-                                        ))}
-                                      </div>
-                                    ) : (
-                                      <p className="text-gray-500 italic">
-                                        {view.content ? 'No structured entities available for this content.' : viewDefinitions.ner.emptyText}
-                                      </p>
-                                    )}
+                            {/* NER View: Highlighted Text / Entities List / Raw tabs */}
+                            {view.type === 'ner' && (() => {
+                              // Build a stable color palette per entity type
+                              const NER_COLORS = [
+                                { bg: '#ffcccb', color: '#8b0000', border: '#e57373' },
+                                { bg: '#c7f0c7', color: '#006400', border: '#66bb6a' },
+                                { bg: '#cce5ff', color: '#004085', border: '#64b5f6' },
+                                { bg: '#ffe6f0', color: '#880e4f', border: '#f06292' },
+                                { bg: '#fff3cd', color: '#856404', border: '#ffc107' },
+                                { bg: '#e8d5f5', color: '#4a148c', border: '#ab47bc' },
+                                { bg: '#d0f0fd', color: '#01579b', border: '#29b6f6' },
+                                { bg: '#fce4ec', color: '#880e4f', border: '#ec407a' },
+                                { bg: '#e8f5e9', color: '#1b5e20', border: '#43a047' },
+                                { bg: '#fbe9e7', color: '#bf360c', border: '#ff7043' },
+                              ];
+                              const entityTypes = [...new Set((view.entities || []).map(e => (e.label || e.entity_group || e.type || 'ENT').toUpperCase()))];
+                              const typeColorMap = {};
+                              entityTypes.forEach((t, i) => { typeColorMap[t] = NER_COLORS[i % NER_COLORS.length]; });
+
+                              const buildHighlightedHtml = () => {
+                                const text = view.content || '';
+                                const entities = [...(view.entities || [])].sort((a, b) => (a.start || 0) - (b.start || 0));
+                                if (!text && entities.length === 0) return null;
+                                let parts = [];
+                                let lastIdx = 0;
+                                entities.forEach((entity, idx) => {
+                                  const start = entity.start;
+                                  const end = entity.end;
+                                  const label = (entity.label || entity.entity_group || entity.type || 'ENT').toUpperCase();
+                                  const word = entity.word || entity.text || '';
+                                  const clr = typeColorMap[label] || NER_COLORS[0];
+                                  if (start !== undefined && end !== undefined && start >= lastIdx) {
+                                    if (start > lastIdx) parts.push(<span key={`txt-${idx}`}>{text.substring(lastIdx, start)}</span>);
+                                    parts.push(
+                                      <span key={`ent-${idx}`} style={{ display:'inline-block', position:'relative', marginTop:'18px', marginLeft:'2px', marginRight:'2px' }}>
+                                        <span style={{ fontSize:'0.65em', position:'absolute', top:'-16px', left:'0', fontWeight:'700', textTransform:'uppercase', color: clr.color, whiteSpace:'nowrap' }}>{label}</span>
+                                        <span style={{ background: clr.bg, color: clr.color, padding:'2px 7px', borderRadius:'4px', fontWeight:'500', border:`1px solid ${clr.border}` }}>{word || text.substring(start, end)}</span>
+                                      </span>
+                                    );
+                                    lastIdx = end;
+                                  } else if (start === undefined) {
+                                    // No position info – just render as a tag
+                                    const clr2 = typeColorMap[label] || NER_COLORS[0];
+                                    parts.push(
+                                      <span key={`ent-${idx}`} style={{ display:'inline-block', position:'relative', marginTop:'18px', marginLeft:'2px', marginRight:'2px' }}>
+                                        <span style={{ fontSize:'0.65em', position:'absolute', top:'-16px', left:'0', fontWeight:'700', textTransform:'uppercase', color: clr2.color, whiteSpace:'nowrap' }}>{label}</span>
+                                        <span style={{ background: clr2.bg, color: clr2.color, padding:'2px 7px', borderRadius:'4px', fontWeight:'500', border:`1px solid ${clr2.border}` }}>{word}</span>
+                                      </span>
+                                    );
+                                  }
+                                });
+                                if (lastIdx < text.length) parts.push(<span key="txt-end">{text.substring(lastIdx)}</span>);
+                                return parts;
+                              };
+
+                              const tab = view.nerTab || 'highlighted';
+                              return (
+                                <div className="space-y-2">
+                                  {/* Tab bar */}
+                                  <div className="inline-flex rounded border border-gray-300 overflow-hidden">
+                                    {[['highlighted','Highlighted Text'],['list','Entities List'],['raw','Raw']].map(([key, label]) => (
+                                      <button key={key}
+                                        onClick={() => updateView(view.id, 'nerTab', key)}
+                                        className={`px-3 py-1.5 text-sm border-l border-gray-300 first:border-l-0 ${tab === key ? 'bg-yellow-500 text-white' : 'bg-white text-gray-700 hover:bg-gray-50'}`}
+                                      >{label}</button>
+                                    ))}
                                   </div>
-                                )}
-                              </div>
-                            )}
+
+                                  {/* Highlighted Text tab */}
+                                  {tab === 'highlighted' && (
+                                    <div>
+                                      {/* Legend */}
+                                      {entityTypes.length > 0 && (
+                                        <div className="flex flex-wrap gap-3 mb-2 p-2 bg-white rounded border border-gray-200">
+                                          {entityTypes.map(t => {
+                                            const clr = typeColorMap[t];
+                                            return (
+                                              <div key={t} className="flex items-center gap-1.5">
+                                                <span style={{ background: clr.bg, border:`1px solid ${clr.border}`, width:'14px', height:'14px', borderRadius:'3px', display:'inline-block' }}></span>
+                                                <span className="text-xs font-semibold" style={{ color: clr.color }}>{t}</span>
+                                              </div>
+                                            );
+                                          })}
+                                        </div>
+                                      )}
+                                      <div className="p-4 border border-gray-300 rounded-lg bg-white overflow-auto resize-y min-h-[8rem]" style={{ lineHeight: '2.4', fontSize: '1em' }}>
+                                        {(view.content || view.entities?.length > 0) ? buildHighlightedHtml() : (
+                                          <p className="text-gray-400 italic">{viewDefinitions.ner.emptyText}</p>
+                                        )}
+                                      </div>
+                                    </div>
+                                  )}
+
+                                  {/* Entities List tab */}
+                                  {tab === 'list' && (
+                                    <div className="overflow-auto resize-y min-h-[8rem] max-h-[28rem]">
+                                      {view.entities && view.entities.length > 0 ? (
+                                        <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fill,minmax(260px,1fr))', gap:'10px' }}>
+                                          {view.entities.map((entity, idx) => {
+                                            const label = (entity.label || entity.entity_group || entity.type || 'ENT').toUpperCase();
+                                            const clr = typeColorMap[label] || NER_COLORS[0];
+                                            const word = entity.word || entity.text || '';
+                                            return (
+                                              <div key={idx} style={{ background:'white', borderRadius:'6px', padding:'10px 12px', borderLeft:`4px solid ${clr.border}`, border:`1px solid #e5e7eb`, borderLeftWidth:'4px', borderLeftColor: clr.border }}>
+                                                <strong className="block text-gray-800 text-sm mb-1">{word}</strong>
+                                                <span className="block text-xs" style={{ color: clr.color, fontWeight:'600' }}>{label}</span>
+                                                {entity.score !== undefined && <span className="block text-xs text-gray-500">Score: {(entity.score * 100).toFixed(1)}%</span>}
+                                                {entity.start !== undefined && <span className="block text-xs text-gray-400">Position: {entity.start}–{entity.end}</span>}
+                                              </div>
+                                            );
+                                          })}
+                                        </div>
+                                      ) : (
+                                        <p className="text-gray-400 italic p-3">{view.content ? 'No structured entities available.' : viewDefinitions.ner.emptyText}</p>
+                                      )}
+                                    </div>
+                                  )}
+
+                                  {/* Raw tab */}
+                                  {tab === 'raw' && (
+                                    <textarea
+                                      value={view.content || ''}
+                                      readOnly
+                                      className="w-full h-48 p-3 border border-gray-300 rounded-lg text-sm bg-yellow-50 focus:outline-none overflow-auto resize-y font-mono"
+                                      placeholder={viewDefinitions.ner.emptyText}
+                                    />
+                                  )}
+                                </div>
+                              );
+                            })()}
 
                             {/* Textual View: Raw / Markdown tabs (per-view state) */}
                             {view.type === 'textual' && (
