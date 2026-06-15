@@ -18,12 +18,9 @@
         const PubSubAgentSystem = () => {
           const [agents, setAgents] = useState([]);
           const [dataSources, setDataSources] = useState([]);
-          const [finalResult, setFinalResult] = useState('');
-          const [nerResult, setNerResult] = useState('');
           const [logs, setLogs] = useState('');
           const [views, setViews] = useState([]);
           const [viewTypeToAdd, setViewTypeToAdd] = useState('textual');
-          const [finalRenderMode, setFinalRenderMode] = useState('raw');
           const [isExecuting, setIsExecuting] = useState(false);
           const [saveResults, setSaveResults] = useState(false);
           const [devMode, setDevMode] = useState(true);
@@ -57,10 +54,15 @@
                   const loadedViews = (config.views || []).map(view => ({
                     id: Date.now() + Math.random(),
                     type: view.type,
+                    title: view.title || (view.type === 'logs' ? 'Execution Log' : view.type === 'textual' ? 'Textual Result' : 'NER Result'),
+                    subscribeTopic: view.subscribeTopic || '',
+                    content: '',
+                    entities: [],
+                    renderMode: 'raw',
+                    nerTab: 'raw',
                     visible: view.visible !== false
                   })).filter(view => viewDefinitions[view.type]);
                   setViews(loadedViews);
-                  setFinalRenderMode(config.finalRenderMode || 'raw');
                   const available = getAvailableViewTypes(loadedViews);
                   setViewTypeToAdd(available[0] || 'textual');
 
@@ -88,20 +90,15 @@
                     model: a.model,
                     subscribeTopic: a.subscribeTopic,
                     publishTopic: a.publishTopic || '',
-                    showResult: a.showResult,
                     visible: a.visible !== false
                   }));
                   setAgents(loadedAgents);
 
                   if (config.results) {
-                    setFinalResult(config.results.finalResult || '');
-                    setNerResult(config.results.nerResult || '');
                     setLogs(config.results.executionLog || '');
                     addLog(`Initial setup loaded: ${loadedDataSources.length} data sources, ${loadedAgents.length} agents (with saved results)`, 'success');
                   } else {
                     setLogs('');
-                    setFinalResult('');
-                    setNerResult('');
                     addLog(`Initial setup loaded: ${loadedDataSources.length} data sources, ${loadedAgents.length} agents`, 'success');
                   }
                 })
@@ -218,7 +215,6 @@
               model: 'phi4-mini',
               subscribeTopic: '',
               publishTopic: '',
-              showResult: false,
               visible: true
             };
             setAgents([...agents, newAgent]);
@@ -277,6 +273,8 @@
               subscribeTopic: '',
               content: '',
               entities: [],
+              renderMode: 'raw',
+              nerTab: 'raw',
               visible: true 
             }];
             setViews(nextViews);
@@ -326,8 +324,12 @@
             const config = {
               version: '1.0',
               timestamp: new Date().toISOString(),
-              views: views.map(view => ({ type: view.type, visible: view.visible !== false })),
-              finalRenderMode,
+              views: views.map(view => ({
+                type: view.type,
+                title: view.title || '',
+                subscribeTopic: view.subscribeTopic || '',
+                visible: view.visible !== false
+              })),
               dataSources: dataSources.map(ds => ({
                 label: ds.label,
                 type: ds.type || 'passive',
@@ -348,7 +350,6 @@
                 model: a.model,
                 subscribeTopic: a.subscribeTopic,
                 publishTopic: a.publishTopic,
-                showResult: a.showResult,
                 visible: a.visible !== false
               }))
             };
@@ -356,8 +357,6 @@
             // Add results if checkbox is checked
             if (saveResults) {
               config.results = {
-                finalResult: finalResult,
-                nerResult: nerResult,
                 executionLog: logs
               };
             }
@@ -392,10 +391,15 @@
                 const loadedViews = (config.views || []).map(view => ({
                   id: Date.now() + Math.random(),
                   type: view.type,
+                  title: view.title || (view.type === 'logs' ? 'Execution Log' : view.type === 'textual' ? 'Textual Result' : 'NER Result'),
+                  subscribeTopic: view.subscribeTopic || '',
+                  content: '',
+                  entities: [],
+                  renderMode: 'raw',
+                  nerTab: 'raw',
                   visible: view.visible !== false
                 })).filter(view => viewDefinitions[view.type]);
                 setViews(loadedViews);
-                setFinalRenderMode(config.finalRenderMode || 'raw');
                 const available = getAvailableViewTypes(loadedViews);
                 setViewTypeToAdd(available[0] || 'textual');
 
@@ -425,21 +429,16 @@
                   model: a.model,
                   subscribeTopic: a.subscribeTopic,
                   publishTopic: a.publishTopic || '',
-                  showResult: a.showResult,
                   visible: a.visible !== false
                 }));
                 setAgents(loadedAgents);
 
                 // Load results if they exist
                 if (config.results) {
-                  setFinalResult(config.results.finalResult || '');
-                  setNerResult(config.results.nerResult || '');
                   setLogs(config.results.executionLog || '');
                   addLog(`Configuration loaded: ${loadedDataSources.length} data sources, ${loadedAgents.length} agents (with saved results)`, 'success');
                 } else {
                   setLogs('');
-                  setFinalResult('');
-                  setNerResult('');
                   addLog(`Configuration loaded: ${loadedDataSources.length} data sources, ${loadedAgents.length} agents`, 'success');
                 }
                 
@@ -458,8 +457,7 @@
           const executeSystem = async () => {
             setIsExecuting(true);
             setLogs('');
-            setFinalResult('');
-            setNerResult('');
+            setViews(prev => prev.map(v => ({ ...v, content: '', entities: [] })));
             
             addLog('Initializing Pub/Sub Agent System...', 'info');
             addLog(`Total agents configured: ${agents.length}`, 'info');
@@ -491,8 +489,7 @@
                     query: a.query || '',
                     model: a.model,
                     subscribe_topic: a.subscribeTopic,
-                    publish_topic: a.publishTopic || null,
-                    show_result: a.showResult
+                    publish_topic: a.publishTopic || null
                   }))
                 }),
               });
@@ -534,6 +531,20 @@
                         addLog(`Data source "${data.datasource}" has no more rows for "${data.topic}"`, 'bus');
                       } else if (data.type === 'message_published') {
                         addLog(`Published to "${data.topic}": ${data.content.substring(0, 100)}${data.content.length > 100 ? '...' : ''}`, 'bus');
+                        setViews(prev => prev.map(view => {
+                          if (view.subscribeTopic && view.subscribeTopic.toLowerCase() === data.topic.toLowerCase()) {
+                            if (view.type === 'ner') {
+                              try {
+                                const parsed = JSON.parse(data.content);
+                                return { ...view, content: parsed.text || data.content, entities: parsed.entities || [] };
+                              } catch (e) {
+                                return { ...view, content: data.content, entities: [] };
+                              }
+                            }
+                            return { ...view, content: data.content };
+                          }
+                          return view;
+                        }));
                       } else if (data.type === 'agent_triggered') {
                         addLog(`Agent "${data.agent}" triggered by topic "${data.topic}"`, 'agent');
                       } else if (data.type === 'agent_processing') {
@@ -552,16 +563,6 @@
                         addLog(`Prolog query executed: ${data.solutions} solutions returned`, 'success');
                       } else if (data.type === 'agent_completed') {
                         addLog(`Agent "${data.agent}" completed`, 'success');
-                      } else if (data.type === 'show_result') {
-                        setFinalResult(prev => {
-                          const separator = prev ? '\n\n--- ' + data.agent + ' ---\n\n' : '--- ' + data.agent + ' ---\n\n';
-                          return prev + separator + data.content;
-                        });
-                      } else if (data.type === 'ner_result') {
-                        setNerResult(prev => {
-                          const separator = prev ? '\n\n--- ' + data.agent + ' ---\n\n' : '--- ' + data.agent + ' ---\n\n';
-                          return prev + separator + data.formatted_text;
-                        });
                       } else if (data.type === 'no_subscribers') {
                         addLog(`No subscribers for topic "${data.topic}"`, 'error');
                       } else if (data.type === 'execution_complete') {
@@ -1046,9 +1047,20 @@
                       ) : (
                         views.filter(v => devMode || v.visible !== false).map((view) => (
                           <div key={view.id} className={`border border-gray-200 rounded-lg p-4 space-y-3 ${view.visible === false ? 'bg-gray-100 opacity-60' : 'bg-gray-50'}`}>
+                            {/* View Header: editable title + eye/delete buttons */}
                             <div className="flex justify-between items-start gap-3">
-                              <h3 className="text-lg font-semibold text-gray-700">{viewDefinitions[view.type].title}</h3>
-                              <div className="flex items-center gap-2">
+                              {devMode ? (
+                                <input
+                                  type="text"
+                                  value={view.title || viewDefinitions[view.type].title}
+                                  onChange={(e) => updateView(view.id, 'title', e.target.value)}
+                                  className="text-lg font-semibold border-b-2 border-transparent hover:border-purple-300 focus:border-purple-500 outline-none bg-transparent flex-1 min-w-0"
+                                  placeholder="View Title"
+                                />
+                              ) : (
+                                <h3 className="text-lg font-semibold text-gray-700">{view.title || viewDefinitions[view.type].title}</h3>
+                              )}
+                              <div className="flex items-center gap-2 shrink-0">
                                 {devMode && (
                                   <>
                                     <button
@@ -1080,52 +1092,111 @@
                               </div>
                             </div>
 
-                            {view.type === 'ner' && (
-                              <div className="w-full h-48 p-3 border border-gray-300 rounded-lg text-sm bg-yellow-50 overflow-auto whitespace-pre-wrap font-mono">
-                                {nerResult || viewDefinitions.ner.emptyText}
+                            {/* Subscribe Topic (dev mode, non-logs views) */}
+                            {devMode && view.type !== 'logs' && (
+                              <div>
+                                <label className="block text-xs font-medium text-gray-600 mb-1">Subscribe Topic (case insensitive)</label>
+                                <input
+                                  type="text"
+                                  value={view.subscribeTopic || ''}
+                                  onChange={(e) => updateView(view.id, 'subscribeTopic', e.target.value)}
+                                  className="w-full p-2 border border-gray-300 rounded text-sm focus:ring-2 focus:ring-purple-500"
+                                  placeholder="e.g., RESULT_TOPIC — leave empty to not receive messages"
+                                />
                               </div>
                             )}
 
-                            {view.type === 'textual' && (
-                              <div className="space-y-3">
+                            {/* NER View: Raw / Structured tabs */}
+                            {view.type === 'ner' && (
+                              <div className="space-y-2">
                                 <div className="inline-flex rounded border border-gray-300 overflow-hidden">
                                   <button
-                                    onClick={() => setFinalRenderMode('raw')}
-                                    className={`px-3 py-1.5 text-sm ${finalRenderMode === 'raw' ? 'bg-green-600 text-white' : 'bg-white text-gray-700 hover:bg-gray-50'}`}
+                                    onClick={() => updateView(view.id, 'nerTab', 'raw')}
+                                    className={`px-3 py-1.5 text-sm ${(view.nerTab || 'raw') === 'raw' ? 'bg-yellow-500 text-white' : 'bg-white text-gray-700 hover:bg-gray-50'}`}
                                   >
                                     Raw
                                   </button>
                                   <button
-                                    onClick={() => setFinalRenderMode('markdown')}
-                                    className={`px-3 py-1.5 text-sm border-l border-gray-300 ${finalRenderMode === 'markdown' ? 'bg-green-600 text-white' : 'bg-white text-gray-700 hover:bg-gray-50'}`}
+                                    onClick={() => updateView(view.id, 'nerTab', 'structured')}
+                                    className={`px-3 py-1.5 text-sm border-l border-gray-300 ${(view.nerTab || 'raw') === 'structured' ? 'bg-yellow-500 text-white' : 'bg-white text-gray-700 hover:bg-gray-50'}`}
+                                  >
+                                    Structured
+                                  </button>
+                                </div>
+                                {(view.nerTab || 'raw') === 'raw' ? (
+                                  <textarea
+                                    value={view.content || ''}
+                                    readOnly
+                                    className="w-full h-48 p-3 border border-gray-300 rounded-lg text-sm bg-yellow-50 focus:outline-none overflow-auto resize-y font-mono"
+                                    placeholder={viewDefinitions.ner.emptyText}
+                                  />
+                                ) : (
+                                  <div className="w-full min-h-[12rem] p-3 border border-gray-300 rounded-lg text-sm bg-yellow-50 overflow-auto resize-y">
+                                    {view.entities && view.entities.length > 0 ? (
+                                      <div className="space-y-1">
+                                        {view.entities.map((entity, idx) => (
+                                          <div key={idx} className="flex items-center gap-2 p-2 bg-yellow-100 rounded border border-yellow-200">
+                                            <span className="inline-block px-2 py-0.5 bg-yellow-500 text-white text-xs font-bold rounded shrink-0">
+                                              {entity.label || entity.entity_group || entity.type || 'ENT'}
+                                            </span>
+                                            <span className="font-mono text-gray-800 text-xs flex-1">{entity.word || entity.text || JSON.stringify(entity)}</span>
+                                            {entity.score !== undefined && (
+                                              <span className="text-xs text-gray-500 shrink-0">{(entity.score * 100).toFixed(1)}%</span>
+                                            )}
+                                          </div>
+                                        ))}
+                                      </div>
+                                    ) : (
+                                      <p className="text-gray-500 italic">
+                                        {view.content ? 'No structured entities available for this content.' : viewDefinitions.ner.emptyText}
+                                      </p>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
+                            {/* Textual View: Raw / Markdown tabs (per-view state) */}
+                            {view.type === 'textual' && (
+                              <div className="space-y-2">
+                                <div className="inline-flex rounded border border-gray-300 overflow-hidden">
+                                  <button
+                                    onClick={() => updateView(view.id, 'renderMode', 'raw')}
+                                    className={`px-3 py-1.5 text-sm ${(view.renderMode || 'raw') === 'raw' ? 'bg-green-600 text-white' : 'bg-white text-gray-700 hover:bg-gray-50'}`}
+                                  >
+                                    Raw
+                                  </button>
+                                  <button
+                                    onClick={() => updateView(view.id, 'renderMode', 'markdown')}
+                                    className={`px-3 py-1.5 text-sm border-l border-gray-300 ${(view.renderMode || 'raw') === 'markdown' ? 'bg-green-600 text-white' : 'bg-white text-gray-700 hover:bg-gray-50'}`}
                                   >
                                     Markdown
                                   </button>
                                 </div>
-
-                                {finalRenderMode === 'markdown' ? (
+                                {(view.renderMode || 'raw') === 'markdown' ? (
                                   <div
                                     className="w-full h-48 p-3 border border-gray-300 rounded-lg text-sm bg-green-50 overflow-auto resize-y"
                                     dangerouslySetInnerHTML={{
-                                      __html: finalResult ? markdownToHtml(finalResult) : `<p class="text-gray-500">${viewDefinitions.textual.emptyText}</p>`
+                                      __html: view.content ? markdownToHtml(view.content) : `<p class="text-gray-500 italic">${viewDefinitions.textual.emptyText}</p>`
                                     }}
                                   />
                                 ) : (
                                   <textarea
-                                    value={finalResult}
+                                    value={view.content || ''}
                                     readOnly
-                                    className="w-full h-48 p-3 border border-gray-300 rounded-lg text-sm bg-green-50 focus:outline-none overflow-auto"
+                                    className="w-full h-48 p-3 border border-gray-300 rounded-lg text-sm bg-green-50 focus:outline-none overflow-auto resize-y"
                                     placeholder={viewDefinitions.textual.emptyText}
                                   />
                                 )}
                               </div>
                             )}
 
+                            {/* Logs View */}
                             {view.type === 'logs' && (
                               <textarea
                                 value={logs}
                                 readOnly
-                                className="w-full h-64 p-3 border border-gray-300 rounded-lg font-mono text-xs bg-gray-50 focus:outline-none overflow-auto"
+                                className="w-full h-64 p-3 border border-gray-300 rounded-lg font-mono text-xs bg-gray-50 focus:outline-none overflow-auto resize-y"
                                 placeholder={viewDefinitions.logs.emptyText}
                               />
                             )}
