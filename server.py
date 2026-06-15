@@ -70,7 +70,6 @@ class Agent(BaseModel):
     model: str
     subscribe_topic: str
     publish_topic: Optional[str] = None
-    show_result: bool = False
     facts_rules: Optional[str] = ""
     query: Optional[str] = ""
 
@@ -452,8 +451,14 @@ async def execute_agent(agent: Agent, input_content: str, data_sources: List[Dat
         # Process with NER pipeline
         json_result, entities = process_ner(text_to_analyze, agent.model)
         
-        # Return JSON result, entities, and the text that was analyzed
-        return json_result, entities, text_to_analyze
+        # Package both the text and entities into a single JSON response
+        packaged_result = {
+            "text": text_to_analyze,
+            "entities": entities
+        }
+        packaged_json = json.dumps(packaged_result, indent=2)
+        
+        return packaged_json, entities, text_to_analyze
     else:
         # Regular LLM processing
         llm = get_llm(agent.model)
@@ -640,15 +645,6 @@ async def execute_pipeline(request: ExecutionRequest) -> AsyncGenerator[str, Non
                                              code=analyzed_text,
                                              solutions=result_dict["solution_count"])
 
-
-                    # If agent wants to show result, send it to frontend
-                    if agent.show_result:
-                        yield create_event("show_result", agent=agent.title, content=result)
-
-                        # If this is an NER agent with entities, also send formatted NER result
-                        if entities and is_ner_model(agent.model) and analyzed_text:
-                            formatted_text = format_ner_result(analyzed_text, entities)
-                            yield create_event("ner_result", agent=agent.title, formatted_text=formatted_text)
 
                     # Publish result to agent's publish topic (if specified)
                     if agent.publish_topic:

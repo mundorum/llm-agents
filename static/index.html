@@ -13,7 +13,7 @@
     <div id="root"></div>
     
     <script type="text/babel">
-        const { useState, useRef } = React;
+        const { useState, useRef, useEffect } = React;
 
         const PubSubAgentSystem = () => {
           const [agents, setAgents] = useState([]);
@@ -22,12 +22,94 @@
           const [nerResult, setNerResult] = useState('');
           const [logs, setLogs] = useState('');
           const [views, setViews] = useState([]);
-          const [viewTypeToAdd, setViewTypeToAdd] = useState('final');
+          const [viewTypeToAdd, setViewTypeToAdd] = useState('textual');
           const [finalRenderMode, setFinalRenderMode] = useState('raw');
           const [isExecuting, setIsExecuting] = useState(false);
           const [saveResults, setSaveResults] = useState(false);
           const [devMode, setDevMode] = useState(true);
           const fileInputRef = useRef(null);
+
+          useEffect(() => {
+            const params = new URLSearchParams(window.location.search);
+            
+            // Check mode parameter
+            const modeParam = params.get('mode');
+            if (modeParam === 'final') {
+              setDevMode(false);
+            } else {
+              setDevMode(true);
+            }
+
+            // Check setup parameter
+            const setupUrl = params.get('setup');
+            if (setupUrl) {
+              addLog(`Fetching initial setup from: ${setupUrl}`, 'info');
+              fetch(setupUrl)
+                .then(res => {
+                  if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
+                  return res.json();
+                })
+                .then(config => {
+                  if (!config.version || !config.dataSources || !config.agents) {
+                    throw new Error('Invalid configuration structure');
+                  }
+
+                  const loadedViews = (config.views || []).map(view => ({
+                    id: Date.now() + Math.random(),
+                    type: view.type,
+                    visible: view.visible !== false
+                  })).filter(view => viewDefinitions[view.type]);
+                  setViews(loadedViews);
+                  setFinalRenderMode(config.finalRenderMode || 'raw');
+                  const available = getAvailableViewTypes(loadedViews);
+                  setViewTypeToAdd(available[0] || 'textual');
+
+                  const loadedDataSources = config.dataSources.map(ds => ({
+                    id: Date.now() + Math.random(),
+                    label: ds.label,
+                    type: ds.type || 'passive',
+                    content: ds.content,
+                    subscribeTopic: ds.subscribeTopic || '',
+                    appendContent: ds.appendContent || false,
+                    splitLastLine: ds.splitLastLine || false,
+                    firstTopic: ds.firstTopic || '',
+                    nextTopic: ds.nextTopic || '',
+                    publishTopic: ds.publishTopic || '',
+                    visible: ds.visible !== false
+                  }));
+                  setDataSources(loadedDataSources);
+
+                  const loadedAgents = config.agents.map(a => ({
+                    id: Date.now() + Math.random(),
+                    title: a.title,
+                    prompt: a.prompt || '',
+                    factsRules: a.factsRules || '',
+                    query: a.query || '',
+                    model: a.model,
+                    subscribeTopic: a.subscribeTopic,
+                    publishTopic: a.publishTopic || '',
+                    showResult: a.showResult,
+                    visible: a.visible !== false
+                  }));
+                  setAgents(loadedAgents);
+
+                  if (config.results) {
+                    setFinalResult(config.results.finalResult || '');
+                    setNerResult(config.results.nerResult || '');
+                    setLogs(config.results.executionLog || '');
+                    addLog(`Initial setup loaded: ${loadedDataSources.length} data sources, ${loadedAgents.length} agents (with saved results)`, 'success');
+                  } else {
+                    setLogs('');
+                    setFinalResult('');
+                    setNerResult('');
+                    addLog(`Initial setup loaded: ${loadedDataSources.length} data sources, ${loadedAgents.length} agents`, 'success');
+                  }
+                })
+                .catch(err => {
+                  addLog(`Failed to fetch initial setup: ${err.message}`, 'error');
+                });
+            }
+          }, []);
 
           const models = [
             "phi4-mini",
@@ -41,13 +123,17 @@
 
           const viewDefinitions = {
             ner: { title: 'NER Result', emptyText: 'Named Entity Recognition results will appear here...' },
-            final: { title: 'Final Result', emptyText: "Results from agents with 'Show result' checked will appear here..." },
+            textual: { title: 'Textual Result', emptyText: 'Textual results will appear here...' },
             logs: { title: 'Execution Log', emptyText: 'Execution logs will appear here when you run the pipeline...' }
           };
 
-          const getAvailableViewTypes = (currentViews = views) => (
-            Object.keys(viewDefinitions).filter(type => !currentViews.some(view => view.type === type))
-          );
+          const getAvailableViewTypes = (currentViews = views) => {
+            const available = ['textual', 'ner'];
+            if (!currentViews.some(view => view.type === 'logs')) {
+              available.push('logs');
+            }
+            return available;
+          };
 
           const escapeHtml = (text) => (
             text
@@ -180,11 +266,23 @@
             const typeToAdd = available.includes(viewTypeToAdd) ? viewTypeToAdd : available[0];
             if (!typeToAdd) return;
 
-            const nextViews = [...views, { id: Date.now(), type: typeToAdd, visible: true }];
+            const title = typeToAdd === 'logs' ? 'Execution Log' : 
+                          (typeToAdd === 'textual' ? `Textual Result ${views.filter(v => v.type === 'textual').length + 1}` : 
+                                                     `NER Result ${views.filter(v => v.type === 'ner').length + 1}`);
+
+            const nextViews = [...views, { 
+              id: Date.now(), 
+              type: typeToAdd, 
+              title: title,
+              subscribeTopic: '',
+              content: '',
+              entities: [],
+              visible: true 
+            }];
             setViews(nextViews);
 
             const remaining = getAvailableViewTypes(nextViews);
-            if (remaining.length > 0) {
+            if (remaining.length > 0 && !remaining.includes(viewTypeToAdd)) {
               setViewTypeToAdd(remaining[0]);
             }
           };
@@ -299,7 +397,7 @@
                 setViews(loadedViews);
                 setFinalRenderMode(config.finalRenderMode || 'raw');
                 const available = getAvailableViewTypes(loadedViews);
-                setViewTypeToAdd(available[0] || 'final');
+                setViewTypeToAdd(available[0] || 'textual');
 
                 // Load data sources with new IDs
                 const loadedDataSources = config.dataSources.map(ds => ({
@@ -699,19 +797,6 @@
                                       />
                                     </div>
                                   </div>
-
-                                  <div className="flex items-center gap-2">
-                                    <input
-                                      type="checkbox"
-                                      id={`showResult-${agent.id}`}
-                                      checked={agent.showResult}
-                                      onChange={(e) => updateAgent(agent.id, 'showResult', e.target.checked)}
-                                      className="w-4 h-4 text-purple-600 focus:ring-purple-500 border-gray-300 rounded"
-                                    />
-                                    <label htmlFor={`showResult-${agent.id}`} className="text-sm font-medium text-gray-700">
-                                      Show result in Final Result view
-                                    </label>
-                                  </div>
                                 </>
                               )}
                             </div>
@@ -1001,7 +1086,7 @@
                               </div>
                             )}
 
-                            {view.type === 'final' && (
+                            {view.type === 'textual' && (
                               <div className="space-y-3">
                                 <div className="inline-flex rounded border border-gray-300 overflow-hidden">
                                   <button
@@ -1020,9 +1105,9 @@
 
                                 {finalRenderMode === 'markdown' ? (
                                   <div
-                                    className="w-full h-48 p-3 border border-gray-300 rounded-lg text-sm bg-green-50 overflow-auto"
+                                    className="w-full h-48 p-3 border border-gray-300 rounded-lg text-sm bg-green-50 overflow-auto resize-y"
                                     dangerouslySetInnerHTML={{
-                                      __html: finalResult ? markdownToHtml(finalResult) : `<p class="text-gray-500">${viewDefinitions.final.emptyText}</p>`
+                                      __html: finalResult ? markdownToHtml(finalResult) : `<p class="text-gray-500">${viewDefinitions.textual.emptyText}</p>`
                                     }}
                                   />
                                 ) : (
@@ -1030,7 +1115,7 @@
                                     value={finalResult}
                                     readOnly
                                     className="w-full h-48 p-3 border border-gray-300 rounded-lg text-sm bg-green-50 focus:outline-none overflow-auto"
-                                    placeholder={viewDefinitions.final.emptyText}
+                                    placeholder={viewDefinitions.textual.emptyText}
                                   />
                                 )}
                               </div>
