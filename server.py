@@ -364,8 +364,8 @@ def process_ner(text: str, model_name: str) -> tuple[str, List[Dict]]:
         return json.dumps({"error": error_msg}), []
 
 # Convert NER JSON to Prolog facts
-def convert_ner_to_prolog(ner_json: str) -> tuple[str, str]:
-    """Convert NER JSON output to Prolog entity facts"""
+def convert_ner_to_prolog(ner_json: str) -> tuple[str, int]:
+    """Convert NER JSON output to Prolog entity facts. Returns (prolog_text, fact_count)."""
     try:
         data = json.loads(ner_json)
         entities = data.get("entities", [])
@@ -379,11 +379,9 @@ def convert_ner_to_prolog(ner_json: str) -> tuple[str, str]:
             score = round(entity.get("score", 0.0), 4)
             facts.append(f"entity({i}, '{entity_type}', '{text}', {start}, {end}, {score}).")
 
-        prolog_facts = "\n".join(facts)
-        result = {"prolog_facts": prolog_facts, "fact_count": len(facts)}
-        return json.dumps(result, indent=2), prolog_facts
+        return "\n".join(facts), len(facts)
     except Exception as e:
-        return json.dumps({"error": str(e)}), ""
+        return f"% Error: {str(e)}", 0
 
 # Execute agent
 async def execute_agent(agent: Agent, input_content: str, data_sources: List[DataSource], user_question: str) -> tuple[str, Optional[List[Dict]], Optional[str]]:
@@ -447,18 +445,25 @@ async def execute_agent(agent: Agent, input_content: str, data_sources: List[Dat
             facts_rules_text = "\n".join(facts_rules_lines)
             query_text = parsed_query
         else:
+            # Track whether {input} is explicitly embedded so we don't also append
+            has_input_placeholder = bool(re.search(r'\{input\}', facts_rules_text, re.IGNORECASE))
+
             # Replace standard placeholders (case insensitive)
             facts_rules_text = replace_case_insensitive(facts_rules_text, "{input}", input_content)
             facts_rules_text = replace_case_insensitive(facts_rules_text, "{question}", user_question)
-            
+
             query_text = replace_case_insensitive(query_text, "{input}", input_content)
             query_text = replace_case_insensitive(query_text, "{question}", user_question)
-            
+
             # Replace data source placeholders (case insensitive)
             for ds in data_sources:
                 placeholder = "{" + ds.label + "}"
                 facts_rules_text = replace_case_insensitive(facts_rules_text, placeholder, ds.content)
                 query_text = replace_case_insensitive(query_text, placeholder, ds.content)
+
+            # Append subscribed content below existing facts/rules for inference
+            if input_content.strip() and not has_input_placeholder:
+                facts_rules_text = facts_rules_text.rstrip() + "\n" + input_content.strip()
             
         # Execute Prolog query
         json_result, query_result = execute_prolog_query(facts_rules_text, query_text)
@@ -490,8 +495,8 @@ async def execute_agent(agent: Agent, input_content: str, data_sources: List[Dat
     elif is_ner_to_prolog_agent(agent.model):
         # Input is NER JSON; if the rendered prompt is empty, fall back to raw input
         ner_json = prompt_text.strip() if prompt_text.strip() else input_content
-        json_result, prolog_facts = convert_ner_to_prolog(ner_json)
-        return json_result, None, prolog_facts
+        prolog_facts, _ = convert_ner_to_prolog(ner_json)
+        return prolog_facts, None, prolog_facts
 
     else:
         # Regular LLM processing
@@ -680,12 +685,11 @@ async def execute_pipeline(request: ExecutionRequest) -> AsyncGenerator[str, Non
                                              solutions=result_dict["solution_count"])
 
                     # Special handling for NER-to-Prolog agents
-                    if is_ner_to_prolog_agent(agent.model) and analyzed_text:
-                        result_dict = json.loads(result) if not result.startswith("{\"error\"") else {"error": "Conversion failed"}
-                        if "fact_count" in result_dict:
-                            yield create_event("ner_to_prolog_result",
-                                             facts=analyzed_text,
-                                             fact_count=result_dict["fact_count"])
+                    if is_ner_to_prolog_agent(agent.model) and result:
+                        fact_count = len([l for l in result.strip().splitlines() if l.strip()])
+                        yield create_event("ner_to_prolog_result",
+                                         facts=result,
+                                         fact_count=fact_count)
 
 
                     # Publish result to agent's publish topic (if specified)
