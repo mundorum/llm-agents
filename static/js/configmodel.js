@@ -17,8 +17,11 @@
  * Blocks share { id, type: agent|datasource|view, kind, description, visible }:
  *   agent      kind model|sql|prolog|ner2prolog; title, model, prompt,
  *              factsRules, query, subscribeTopic, publishTopic
- *   datasource kind passive|active; label, content, subscribeTopic,
- *              appendContent, splitLastLine, firstTopic, nextTopic, publishTopic
+ *   datasource kind passive|active|pdf; label, content, subscribeTopic,
+ *              appendContent, splitLastLine, firstTopic, nextTopic, publishTopic;
+ *              pdf: documents [{name, text, pages, words, truncated}]
+ *              (extracted text, not the file; the server wraps it in a
+ *              <documents> block for {{label}})
  *   view       kind textual|ner|logs; title, subscribeTopic, renderMode,
  *              nerTab (+ content, entities with results)
  *
@@ -63,7 +66,21 @@ const LEGACY_AGENT_KINDS = { SQL: 'sql', PROLOG: 'prolog', NER2PROLOG: 'ner2prol
 export const DATASOURCE_KINDS = [
   { value: 'passive', label: 'Passive' },
   { value: 'active',  label: 'Active CSV dispatcher' },
+  { value: 'pdf',     label: 'PDF documents' },
 ];
+export const MAX_DOCUMENTS = 10;   // per PDF data source (documents.MAX_FILES on the server)
+
+/* One extracted file of a PDF data source; null if it has no text. */
+export function normalizeDocument(raw) {
+  const text = typeof raw?.text === 'string' ? raw.text : '';
+  if (!text.trim()) return null;
+  const count = v => (Number.isFinite(v) && v >= 0 ? Math.floor(v) : null);
+  return {
+    name: String(raw.name || 'document'), text,
+    pages: count(raw.pages), words: count(raw.words) ?? text.split(/\s+/).filter(Boolean).length,
+    truncated: !!raw.truncated,
+  };
+}
 
 export const VIEW_KINDS = {
   textual: { title: 'Textual Result', empty: 'Textual results will appear here…' },
@@ -75,10 +92,11 @@ export function defaultTitle(type, kind, blocks) {
   const count = pred => blocks.filter(pred).length + 1;
   if (type === 'agent') return `Agent ${count(b => b.type === 'agent')}`;
   if (type === 'datasource') {
+    const prefix = kind === 'pdf' ? 'Doc' : 'Data';
     const labels = new Set(blocks.filter(b => b.type === 'datasource').map(b => (b.label || '').toLowerCase()));
-    let n = count(b => b.type === 'datasource');
-    while (labels.has(`data${n}`)) n++;
-    return `Data${n}`;
+    let n = count(b => b.type === 'datasource' && (b.kind === 'pdf') === (kind === 'pdf'));
+    while (labels.has(`${prefix.toLowerCase()}${n}`)) n++;
+    return `${prefix}${n}`;
   }
   if (kind === 'logs') return VIEW_KINDS.logs.title;
   return `${VIEW_KINDS[kind].title} ${count(b => b.type === 'view' && b.kind === kind)}`;
@@ -93,7 +111,7 @@ export function makeBlock(type, kind, blocks = []) {
   if (type === 'datasource') {
     return { ...base, kind: kind || 'passive', label: defaultTitle(type, kind, blocks), content: '',
              subscribeTopic: '', appendContent: false, splitLastLine: false,
-             firstTopic: '', nextTopic: '', publishTopic: '' };
+             firstTopic: '', nextTopic: '', publishTopic: '', documents: [] };
   }
   return { ...base, title: defaultTitle(type, kind, blocks), subscribeTopic: '',
            renderMode: 'raw', nerTab: 'highlighted', content: '', entities: [] };
@@ -119,10 +137,11 @@ export function normalizeBlock(raw) {
   }
   if (type === 'datasource') {
     return { ...common,
-      kind: raw.kind === 'active' ? 'active' : 'passive',
+      kind: DATASOURCE_KINDS.some(k => k.value === raw.kind) ? raw.kind : 'passive',
       label: str(raw.label), content: str(raw.content), subscribeTopic: str(raw.subscribeTopic),
       appendContent: !!raw.appendContent, splitLastLine: !!raw.splitLastLine,
-      firstTopic: str(raw.firstTopic), nextTopic: str(raw.nextTopic), publishTopic: str(raw.publishTopic) };
+      firstTopic: str(raw.firstTopic), nextTopic: str(raw.nextTopic), publishTopic: str(raw.publishTopic),
+      documents: (Array.isArray(raw.documents) ? raw.documents : []).map(normalizeDocument).filter(Boolean).slice(0, MAX_DOCUMENTS) };
   }
   if (!VIEW_KINDS[raw.kind]) return null;
   return { ...common,
@@ -200,9 +219,12 @@ export function toDocument(cfg, { results = false } = {}) {
                factsRules: b.factsRules, query: b.query, subscribeTopic: b.subscribeTopic, publishTopic: b.publishTopic };
     }
     if (b.type === 'datasource') {
-      return { ...common, label: b.label, content: b.content, subscribeTopic: b.subscribeTopic,
-               appendContent: !!b.appendContent, splitLastLine: !!b.splitLastLine,
-               firstTopic: b.firstTopic, nextTopic: b.nextTopic, publishTopic: b.publishTopic };
+      const ds = { ...common, label: b.label, content: b.content, subscribeTopic: b.subscribeTopic,
+                   appendContent: !!b.appendContent, splitLastLine: !!b.splitLastLine,
+                   firstTopic: b.firstTopic, nextTopic: b.nextTopic, publishTopic: b.publishTopic };
+      // Only a PDF source keeps its documents: extracted text is large.
+      if (b.kind === 'pdf') ds.documents = (b.documents || []).map(d => ({ ...d }));
+      return ds;
     }
     const view = { ...common, title: b.title, subscribeTopic: b.subscribeTopic, renderMode: b.renderMode, nerTab: b.nerTab };
     if (results && b.kind !== 'logs') { view.content = b.content || ''; view.entities = b.entities || []; }
@@ -422,6 +444,7 @@ export function requestDataSources(cfg) {
     subscribe_topic: ds.subscribeTopic || null, append_content: !!ds.appendContent,
     split_last_line: !!ds.splitLastLine, first_topic: ds.firstTopic || null,
     next_topic: ds.nextTopic || null, publish_topic: ds.publishTopic || null,
+    documents: ds.kind === 'pdf' ? (ds.documents || []).map(d => ({ name: d.name, text: d.text })) : [],
   }));
 }
 

@@ -25,6 +25,7 @@ COPY db_extensions.py .
 COPY embeddings.py .
 COPY parser.py .
 COPY llm_gateway.py .
+COPY documents.py .
 COPY default_models.json .
 COPY static/ ./static/
 COPY data/ ./data/

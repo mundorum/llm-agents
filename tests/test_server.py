@@ -50,4 +50,38 @@ body3 = {"agent": {"id": "a3", "title": "ext", "kind": "model", "model": "groq:l
 ev = events(c.post('/execute/agent', json=body3, ))
 print([ (e['type'], e.get('message')) for e in ev if e['type'] == 'error'])
 assert any(e['type'] == 'error' and e.get('agent_id') == 'a3' for e in ev)
+
+# PDF data source: POST /extract converts a file to text
+from _common import make_pdf
+r = c.post('/extract', params={'name': 'Case Report.pdf'}, content=make_pdf([['Patient reports chest pain.'], ['Page two (end)']]),
+           headers={'Content-Type': 'application/pdf'})
+assert r.status_code == 200, r.text
+doc = r.json()
+print(doc)
+assert doc['name'] == 'Case Report.pdf' and doc['pages'] == 2 and 'chest pain' in doc['text'] and 'Page two (end)' in doc['text']
+assert doc['words'] == 7 and doc['truncated'] is False
+r = c.post('/extract', params={'name': 'notes.txt'}, content='plain text notes'.encode())
+assert r.status_code == 200 and r.json()['text'] == 'plain text notes' and r.json()['pages'] is None, r.text
+for name, data, why in [('table.csv', b'a,b', 'Only PDF'), ('scan.pdf', make_pdf([[]]), 'No text found'),
+                        ('broken.pdf', b'%PDF-1.4 nothing', 'could not be read'), ('empty.pdf', b'', 'empty')]:
+    r = c.post('/extract', params={'name': name}, content=data)
+    assert r.status_code == 422 and why in r.json()['detail'], (name, r.status_code, r.text)
+
+# {{label}} of a PDF source injects its documents as one <documents> block
+pdf_ds = server.DataSource(label="Paper", type="pdf", documents=[{"name": "a.pdf", "text": "Alpha"}, {"name": "b.txt", "text": "Beta"}])
+server.prepare_data_sources([pdf_ds])
+v3 = server.template_values("", "", [pdf_ds])
+assert server.render_template("Read {{paper}}", v3) == (
+    'Read <documents>\n<document name="a.pdf">\nAlpha\n</document>\n<document name="b.txt">\nBeta\n</document>\n</documents>'), v3
+empty_pdf = server.DataSource(label="none", type="pdf")
+server.prepare_data_sources([empty_pdf])
+assert empty_pdf.content == ""
+
+# a PDF source never subscribes, even with a subscribe topic in the request
+body4 = {"data_sources": [{"label": "nerjson", "content": ner},
+                          {"label": "paper", "type": "pdf", "subscribe_topic": "FACTS", "documents": [{"name": "a.pdf", "text": "Alpha"}]}],
+         "agents": [{"id": "a1", "title": "n2p", "kind": "ner2prolog", "prompt": "{{nerjson}}", "subscribe_topic": "START", "publish_topic": "FACTS"}]}
+ev = events(c.post('/execute', json=body4))
+assert any(e['type'] == 'agent_completed' for e in ev)
+assert not any(e.get('datasource') == 'paper' for e in ev), [e for e in ev if e.get('datasource') == 'paper']
 print("ALL OK")

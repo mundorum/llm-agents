@@ -4,7 +4,7 @@ Orientation for working on this repository. Read this first, then the doc that m
 
 | Task touches… | Read |
 |---|---|
-| server, bus, agents, events, models, gateway | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| server, bus, agents, events, models, gateway, PDF sources | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | UI, saving, versions, drag and drop, modes | [docs/FRONTEND.md](docs/FRONTEND.md) |
 | config JSON, local storage, requests, 1.x migration | [docs/CONFIG_FORMAT.md](docs/CONFIG_FORMAT.md) |
 | running, testing, deploying, step-by-step recipes | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) |
@@ -21,6 +21,7 @@ Pub/Sub Multi-Agent System, **system version 2.0**. A FastAPI server runs a publ
 - `server.py`: FastAPI app, bus, agent execution, endpoints. `SYSTEM_VERSION` lives here.
 - `llm_gateway.py`: external models (Groq, OpenRouter, Mistral) through one OpenAI-compatible client; API key lookup.
 - `default_models.json`: the original model set offered to every browser.
+- `documents.py`: PDF data sources: text extraction (pypdf) and the `<documents>` prompt block. Mirrors the platform's `vp/server/vp_studio/sources.py`.
 - `database.py`, `db_extensions.py`, `embeddings.py`, `parser.py`: DuckDB medical database for SQL agents (built lazily).
 - `static/index.html`: shell; loads CDN libraries and `static/js/app.js` as an ES module. There is no build step.
 - `static/js/configmodel.js`: pure logic, no Vue: config format, migration, local storage, versioning, request building. Its header comment is the format reference.

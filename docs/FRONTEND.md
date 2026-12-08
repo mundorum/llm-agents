@@ -33,6 +33,7 @@ The UI uses the same stack as Mundorum noid and VP Studio, with no build step:
 | `lastSaved` | Date of the last write (toolbar note) |
 | `storedVersion` | counter bumped to refresh the Load list (localStorage is not reactive) |
 | `fresh` | the open config is an untouched New Config not written yet |
+| `extracting` | PDF data source id → `true` while its files are being converted (`addDocuments`) |
 
 Module-level variables: `lastSavedSignature` (JSON of the last written document without `updatedAt`), `pristineSignature`, and `ready` (no saving until startup finishes).
 
@@ -93,6 +94,7 @@ Module-level variables: `lastSavedSignature` (JSON of the last written document 
 | block kind, model, topics, data source options | ✓ | hidden |
 | config title, block titles | editable | read-only |
 | prompts, data source content | editable | editable |
+| PDF data source: add, inspect and remove documents | ✓ | ✓ |
 | textual view Raw/Markdown switch | ✓ | hidden; the chosen mode is applied |
 | blocks with `visible: false` | shown dimmed | not rendered |
 | run all, ▶ per agent, metadata ⓘ, New version, Save/Load/Import/Export | ✓ | ✓ |
@@ -101,6 +103,7 @@ Module-level variables: `lastSavedSignature` (JSON of the last written document 
 ## Components
 
 - `BlockCard`: header (handle, icon, title or label, badge, status, ▶, ⓘ, eye, trash), optional description panel, body per type. The badge shows the model and provider, the kind for non-model agents, `{{label}}` for data sources (warning on duplicate labels), or a missing-model warning.
+- PDF data source (in `BlockCard`): a document list (icon, name, pages and words, `cut` badge when truncated, show extracted text, remove with `ask`), an *Add PDF or TXT* button over a hidden multi-file input, and the same area as a file drop zone (it handles only drags carrying files, so block drag and drop is unaffected). `actions.addDocuments` posts each file to `/extract` one at a time and reports each result in a toast; `actions.removeDocument` asks first. A PDF source shows no content box, topics or append upload.
 - `TextualView`: Raw (read-only textarea) or Markdown (sanitized HTML) according to `renderMode`.
 - `NerView`: tabs `highlighted | list | aggregated | raw` (`nerTab` is saved); entity colours cycle through the `--c-tag-*` tokens.
 - `LogView`: the config's log, auto-scrolled. At most one per config (the add button is disabled).

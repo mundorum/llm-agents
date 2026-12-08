@@ -33,9 +33,10 @@ Common to all blocks: `id`, `type` (agent|datasource|view), `kind`, `description
 | type | kind | fields |
 |---|---|---|
 | `agent` | `model` \| `sql` \| `prolog` \| `ner2prolog` | `title`, `model` (model key, only for kind model), `prompt`, `factsRules`, `query` (prolog), `subscribeTopic`, `publishTopic` |
-| `datasource` | `passive` \| `active` | `label` (the `{{label}}` name), `content`, `subscribeTopic`, `appendContent`, `splitLastLine` (passive), `firstTopic`, `nextTopic`, `publishTopic` (active) |
+| `datasource` | `passive` \| `active` \| `pdf` | `label` (the `{{label}}` name), `content`, `subscribeTopic`, `appendContent`, `splitLastLine` (passive), `firstTopic`, `nextTopic`, `publishTopic` (active), `documents` (pdf) |
 | `view` | `textual` \| `ner` \| `logs` | `title`, `subscribeTopic` (not logs), `renderMode` (raw\|markdown), `nerTab` (highlighted\|list\|aggregated\|raw); with results also `content`, `entities` |
 
+- `documents` (pdf only; written only when the kind is `pdf`): `[{name, text, pages, words, truncated}]`, at most 10 (`MAX_DOCUMENTS`). It holds the **extracted text**, never the file. `pages` is `null` for TXT. `truncated` means the text was cut to 120 000 characters. `normalizeDocument` drops entries without text. A file added under a name already in the list replaces that document.
 - Model key: `name` for internal models, `provider:name` for external ones (e.g. `groq:<model-id>`).
 - `normalizeBlock` fills defaults, drops unknown types or view kinds, and keeps at most 2 blocks per row. `rowsFromStack` regenerates duplicate block ids.
 
@@ -81,7 +82,8 @@ Keys are version labels in chain order (oldest first). A label repeated in a bra
 ```jsonc
 // POST /execute
 { "data_sources": [ { "label", "type": "passive|active", "content", "subscribe_topic", "append_content",
-                      "split_last_line", "first_topic", "next_topic", "publish_topic" } ],
+                      "split_last_line", "first_topic", "next_topic", "publish_topic",
+                      "documents": [ { "name", "text" } ] } ],      // documents: pdf only, else []
   "user_question": "",
   "agents": [ { "id", "title", "kind", "model", "prompt", "facts_rules", "query",
                 "subscribe_topic", "publish_topic",
@@ -92,6 +94,12 @@ Keys are version labels in chain order (oldest first). A label repeated in a bra
 ```
 
 The server also accepts 1.x requests: no `kind`, no `model_spec`.
+
+```jsonc
+// POST /extract?name=<file name>      body: the file's raw bytes (PDF or TXT)
+{ "name": "case.pdf", "text": "…", "pages": 3, "words": 812, "truncated": false }
+// errors: 422 or 413 { "detail": "No text found (a scanned PDF needs text recognition first)." }
+```
 
 ## Environment
 

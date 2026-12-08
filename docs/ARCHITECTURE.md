@@ -34,6 +34,7 @@ Browser (Vue 3, static/js)                         Server (FastAPI, server.py)
 | `GET /environment` | `{systemVersion, defaultModels, providers:[{name,label,configured}]}`; never keys |
 | `POST /execute` | full pipeline; body `ExecutionRequest`; SSE response |
 | `POST /execute/agent` | one agent alone; body `SingleAgentRequest`; SSE response |
+| `POST /extract?name=<file name>` | PDF data source: body = the file's raw bytes (PDF or TXT, at most 20 MB); returns `{name, text, pages, words, truncated}`, or 422/413 `{detail}`. Nothing is stored |
 | `GET /health` | `{status:"ok", version}` |
 | `GET /status` | `{ready: db_ready}` (DuckDB initialized?) |
 
@@ -41,7 +42,7 @@ SSE framing: each event is `data: <json>\n\n` (`create_event`). The browser pars
 
 ## Request models (pydantic, server.py)
 
-- `DataSource {label, content, type: passive|active, subscribe_topic, append_content, split_last_line, first_topic, next_topic, publish_topic}`
+- `DataSource {label, content, type: passive|active|pdf, subscribe_topic, append_content, split_last_line, first_topic, next_topic, publish_topic, documents: [{name, text}]}` (`documents` for pdf only)
 - `ModelSpec {name, type: llm|ner, source: internal|external, provider}`
 - `Agent {id, title, kind, prompt, model, model_spec, subscribe_topic, publish_topic, facts_rules, query}`. `model_config = ConfigDict(protected_namespaces=())` because of the `model_` prefix.
 - `ExecutionRequest {data_sources, user_question, agents}`
@@ -52,7 +53,7 @@ The browser builds these in `configmodel.js` (`requestAgent`, `requestDataSource
 ## The bus and the full pipeline (`execute_pipeline`)
 
 1. `MessageBus` keeps `subscribers` (topic → agents), `datasource_subscribers`, the last message per topic, and a `message_queue`. Topics are normalized (`lower().strip()`).
-2. Subscriptions are made in request order: agents on `subscribe_topic`; active data sources on `first_topic` and `next_topic`; passive data sources on `subscribe_topic`.
+2. `prepare_data_sources` sets each PDF data source's content to its `<documents>` block. Subscriptions are made in request order: agents on `subscribe_topic`; active data sources on `first_topic` and `next_topic`; passive data sources on `subscribe_topic`. PDF data sources never subscribe.
 3. `START` is published with `user_question`, or `"System initialized"` when it is empty. The UI always sends an empty question, so `{{question}}` is empty in 2.0; see DECISIONS.md.
 4. The queue is processed in order, up to `max_events = 200` messages. For each message, **data sources react first, then the agents** subscribed to the topic, sequentially in request order. An agent that publishes appends to the queue.
 5. **Loop guard without active data sources**: each topic is processed once. A later message on an already processed topic only reaches passive data sources with `append_content`, and never re-triggers agents. With an active data source, every message is processed (row loops need it), bounded by `max_events`.
@@ -62,11 +63,20 @@ The browser builds these in `configmodel.js` (`requestAgent`, `requestDataSource
 
 - **Passive** (`update_passive_datasource`): content is replaced by the message, or appended with `append_content` (newline-separated). With `split_last_line`, only the message's last line is used. Emits `datasource_updated` with the new content.
 - **Active CSV dispatcher**: the content is parsed once per run (`parse_csv_rows`, first line = headers). A message on `first_topic` sets the cursor to row 0; one on `next_topic` advances it. The row is published to `publish_topic` formatted as `* field: value` lines (`datasource_dispatched`, then `message_published`). Past the end it emits `datasource_exhausted`.
+- **PDF** (`documents.py`, mirroring VP Studio's `vp/server/vp_studio/sources.py`): the browser sends each file to `POST /extract`, which extracts the text with pypdf (TXT/MD files are decoded) and tidies it. A file without text (a scanned PDF) or of another type is refused with a message; a document longer than `MAX_SOURCE_CHARS` (120 000 characters, ~30k tokens) is cut and marked `truncated`. The browser keeps only the text. At run time `source_block` turns the source's documents into one block, each document keeping a fair share of `MAX_SOURCE_CHARS`:
+  ```
+  <documents>
+  <document name="file.pdf">
+  …extracted text…
+  </document>
+  </documents>
+  ```
+  That block is the source's content, so `{{label}}` injects it. The pdf source takes no part in the bus.
 - Data source **labels are template variables** for every agent (`{{label}}`, case-insensitive). `template_values` is rebuilt for each agent call from `request.data_sources`, whose objects are updated in place: passive updates replace or append the content, and an active source holds its current row. Agents triggered later in the same run therefore see the updated content.
 
 ### Single agent run (`execute_single_agent`)
 
-`/execute/agent` runs one agent once with the given `input`. It uses the same `run_agent` as the pipeline. After the run, passive data sources subscribed to a topic the agent published on are updated. No other agent and no active data source reacts. The event stream is wrapped in `bus_init` and `execution_complete`, both carrying `single_agent` and `agent_id`. The browser picks the input; see FRONTEND.md, *Execution*.
+`/execute/agent` runs one agent once with the given `input`. It uses the same `run_agent` as the pipeline (PDF sources are prepared first). After the run, passive data sources subscribed to a topic the agent published on are updated. No other agent and no active data source reacts. The event stream is wrapped in `bus_init` and `execution_complete`, both carrying `single_agent` and `agent_id`. The browser picks the input; see FRONTEND.md, *Execution*.
 
 ## Agent execution (`run_agent` → `execute_agent`)
 
@@ -130,7 +140,7 @@ When adding an event, emit it in server.py, handle it in `handleEvent` (app.js),
 
 ## Deployment
 
-- `Dockerfile`: python:3.11-slim, apt `curl zstd swi-prolog`, Ollama install script, `pip install -r requirements.txt`, explicit `COPY` of each server file plus `static/` and `data/`. Port 7860. `start.sh` starts `ollama serve`, pulls `phi4-mini`, `MedAIBase/MedGemma1.5:4b` and `deepseek-coder:1.3b`, then runs uvicorn. NER models download on first use.
+- `Dockerfile`: python:3.11-slim, apt `curl zstd swi-prolog`, Ollama install script, `pip install -r requirements.txt` (pypdf for PDF sources), explicit `COPY` of each server file plus `static/` and `data/`. Port 7860. `start.sh` starts `ollama serve`, pulls `phi4-mini`, `MedAIBase/MedGemma1.5:4b` and `deepseek-coder:1.3b`, then runs uvicorn. NER models download on first use.
 - `secrets/` is never copied. On the Space, keys are Space secrets (env vars).
 - HF docs say Docker Spaces run as UID 1000, while the image keeps Ollama data in `/root/.ollama`. This has worked since 1.x; it is the first place to look if model writes ever fail.
 - The page is shown inside an iframe on huggingface.co, so the UI uses `localStorage` (partitioned per site by browsers, still works), no `window.confirm` (see DECISIONS.md), and downloads through `<a download>`.

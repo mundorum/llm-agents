@@ -27,7 +27,7 @@ curl -sf "http://localhost:$PORT/health" > /dev/null || { echo "server did not s
 
 status=0
 (cd tests && "$PYTHON" test_server.py > output/test_server.log 2>&1) && echo "server checks: OK" || { echo "server checks: FAILED (tests/output/test_server.log)"; status=1; }
-for t in test_ui test_pristine; do
+for t in test_ui test_pristine test_pdf; do
   if (cd tests && "$PLAYWRIGHT_PYTHON" "$t.py" > "output/$t.log" 2>&1); then
     echo "$t: OK ($(grep -c '^PASS' "tests/output/$t.log") checks)"
   else

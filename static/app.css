@@ -210,6 +210,22 @@ textarea.inp { resize: vertical; line-height: 1.5; min-height: 64px; }
   border: 0.5px solid var(--c-border-strong); background: var(--c-surface); color: var(--c-text);
 }
 
+/* ── PDF data source documents ── */
+.doc-zone { border-radius: 6px; transition: background 0.12s, outline-color 0.12s; outline: 1px dashed transparent; outline-offset: 3px; }
+.doc-zone.file-over { background: var(--c-accent-light); outline-color: var(--c-accent); }
+.doc-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.doc-item { display: flex; flex-direction: column; gap: 4px; }
+.doc-row {
+  display: flex; align-items: center; gap: 8px; padding: 3px 4px 3px 9px;
+  background: var(--c-bg); border: 0.5px solid var(--c-border-strong); border-radius: 6px; font-size: 12.5px;
+}
+.doc-row > .ti:first-child { font-size: 16px; color: var(--c-accent); }
+.doc-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: 11.5px; }
+.doc-stats { color: var(--c-muted); font-size: 11.5px; white-space: nowrap; }
+.doc-empty { margin: 0; font-size: 12.5px; color: var(--c-muted); }
+.doc-empty code { font-family: var(--font-mono); font-size: 11.5px; }
+.doc-actions { display: flex; align-items: center; gap: 10px; font-size: 11.5px; }
+
 /* ── Segmented tabs (noid view-tabs) ── */
 .seg { display: inline-flex; gap: 2px; background: var(--c-bg); border-radius: 7px; padding: 3px; width: fit-content; flex-wrap: wrap; }
 .seg button {

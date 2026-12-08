@@ -18,7 +18,7 @@ tests/run_all.sh                                   # Playwright installed in .ve
 PLAYWRIGHT_PYTHON=~/pw/bin/python tests/run_all.sh # separate Playwright env
 ```
 
-The script starts `uvicorn server:app` on port **7999** with `LLM_SECRETS_DIR` set to an empty temp folder and the `*_API_KEY*` env vars unset, so external models report "no key" and nothing is billed. It runs the three scripts, prints one line per script, and stops the server. Logs and screenshots go to `tests/output/` (gitignored).
+The script starts `uvicorn server:app` on port **7999** with `LLM_SECRETS_DIR` set to an empty temp folder and the `*_API_KEY*` env vars unset, so external models report "no key" and nothing is billed. It runs the four scripts, prints one line per script, and stops the server. Logs and screenshots go to `tests/output/` (gitignored).
 
 | variable | default | meaning |
 |---|---|---|
@@ -35,6 +35,7 @@ To run a script by hand, start the server as `run_all.sh` does, then `cd tests &
 - `test_server.py`: API-level checks; imports `server` for the templating unit checks.
 - `test_ui.py`: the main UI scenario. It needs an empty browser profile; Playwright gives each run a fresh one.
 - `test_pristine.py`: the autosave rules for an untouched New Config.
-- `_common.py`: base URL, output folder and browser launch.
+- `test_pdf.py`: PDF data sources: conversion through `/extract`, the document list, the run request, storage, User Mode.
+- `_common.py`: base URL, output folder, browser launch, and `make_pdf()`, which builds small real PDFs so no binary fixture is needed.
 
 When the UI changes, extend `test_ui.py` with a `check(condition, 'description')` per new behaviour. Prefer selectors by `aria-label`, `title` or class. A text selector such as `text=Replace` can match a dialog's message before its button; use `button:has-text("Replace")`.

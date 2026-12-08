@@ -1,6 +1,6 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse, FileResponse
+from fastapi.responses import StreamingResponse, FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 from langchain_community.llms import Ollama
@@ -15,6 +15,7 @@ import io
 import threading
 
 import llm_gateway
+import documents
 
 # System version (not the version of a user's configuration).
 SYSTEM_VERSION = "2.0"
@@ -57,16 +58,22 @@ static_dir.mkdir(exist_ok=True)
 app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
 # Models
+class DocumentText(BaseModel):
+    """One file of a PDF data source: its name and extracted text."""
+    name: str = ""
+    text: str = ""
+
 class DataSource(BaseModel):
     label: str
-    content: str
-    type: str = "passive"
+    content: str = ""
+    type: str = "passive"      # passive | active | pdf
     subscribe_topic: Optional[str] = None
     append_content: bool = False
     split_last_line: bool = False
     first_topic: Optional[str] = None
     next_topic: Optional[str] = None
     publish_topic: Optional[str] = None
+    documents: List[DocumentText] = []   # pdf only
 
 class ModelSpec(BaseModel):
     """A model from the browser's environment model list."""
@@ -164,6 +171,19 @@ class MessageBus:
 
 def is_active_datasource(datasource: DataSource) -> bool:
     return datasource.type.lower().strip() == "active"
+
+def is_pdf_datasource(datasource: DataSource) -> bool:
+    return datasource.type.lower().strip() == "pdf"
+
+def is_passive_datasource(datasource: DataSource) -> bool:
+    return not is_active_datasource(datasource) and not is_pdf_datasource(datasource)
+
+def prepare_data_sources(data_sources: List[DataSource]) -> None:
+    """A PDF data source's content is the <documents> block of its files:
+    that is what {{label}} injects. PDF sources never subscribe to topics."""
+    for datasource in data_sources:
+        if is_pdf_datasource(datasource):
+            datasource.content, _ = documents.source_block([d.model_dump() for d in datasource.documents])
 
 def parse_csv_rows(content: str) -> List[Dict[str, str]]:
     """Parse CSV content into row dictionaries using the first line as headers."""
@@ -629,6 +649,7 @@ async def execute_pipeline(request: ExecutionRequest) -> AsyncGenerator[str, Non
         bus = MessageBus()
         datasource_states = {}
         has_active_datasource = any(is_active_datasource(ds) for ds in request.data_sources)
+        prepare_data_sources(request.data_sources)
 
         yield create_event("bus_init")
 
@@ -654,7 +675,7 @@ async def execute_pipeline(request: ExecutionRequest) -> AsyncGenerator[str, Non
                 if datasource.next_topic:
                     bus.subscribe_datasource(datasource.next_topic, datasource)
                     yield create_event("datasource_subscribed", datasource=datasource.label, topic=datasource.next_topic)
-            elif datasource.subscribe_topic:
+            elif is_passive_datasource(datasource) and datasource.subscribe_topic:
                 bus.subscribe_datasource(datasource.subscribe_topic, datasource)
                 yield create_event("datasource_subscribed", datasource=datasource.label, topic=datasource.subscribe_topic)
 
@@ -773,6 +794,7 @@ async def execute_single_agent(request: SingleAgentRequest) -> AsyncGenerator[st
     try:
         bus = MessageBus()
         agent = request.agent
+        prepare_data_sources(request.data_sources)
         yield create_event("bus_init", single_agent=agent.title, agent_id=agent.id)
 
         topic = agent.subscribe_topic or "(direct)"
@@ -782,7 +804,7 @@ async def execute_single_agent(request: SingleAgentRequest) -> AsyncGenerator[st
 
         for published in bus.message_queue:
             for datasource in request.data_sources:
-                if (not is_active_datasource(datasource) and datasource.subscribe_topic
+                if (is_passive_datasource(datasource) and datasource.subscribe_topic
                         and bus._normalize_topic(datasource.subscribe_topic) == published["topic"]):
                     yield update_passive_datasource(datasource, published["topic"], published["content"])
 
@@ -839,6 +861,23 @@ async def execute_agent_alone(request: SingleAgentRequest):
         execute_single_agent(request),
         media_type="text/event-stream"
     )
+
+@app.post("/extract")
+async def extract_document(request: Request, name: str = "document.pdf"):
+    """Text of one PDF or TXT file for a PDF data source. The body is the
+    file's raw bytes; `name` is its file name. Nothing is stored.
+    → {name, text, pages, words, truncated}, or 422/413 {detail}."""
+    length = request.headers.get("content-length", "")
+    if length.isdigit() and int(length) > documents.MAX_FILE_BYTES:
+        return JSONResponse(status_code=413, content={
+            "detail": f"The file is larger than {documents.MAX_FILE_BYTES // (1024 * 1024)} MB."})
+    data = await request.body()
+    try:
+        # pypdf is CPU-bound: keep the event loop (and running streams) free.
+        return await asyncio.to_thread(documents.extract, name, data)
+    except documents.SourceError as e:
+        status = 413 if len(data) > documents.MAX_FILE_BYTES else 422
+        return JSONResponse(status_code=status, content={"detail": str(e)})
 
 @app.get("/health")
 async def health():

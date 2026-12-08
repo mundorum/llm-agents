@@ -23,6 +23,7 @@ const app = reactive({
   lastSaved: null,
   storedVersion: 0,         // bumped to refresh the Load list
   fresh: false,             // a New Config not written yet (see isPristine)
+  extracting: {},           // PDF data source id → true while its files are converted
 });
 
 let lastSavedSignature = null;
@@ -246,6 +247,47 @@ const actions = {
     if (!file) return;
     const text = await readFileText(file);
     ds.content = ds.content ? `${ds.content}\n\n--- Uploaded File ---\n\n${text}` : text;
+  },
+
+  /* PDF data source: each file goes to POST /extract, which returns its text.
+     Only the text is kept (no file); a file with the name of a document
+     already in the source replaces it. */
+  async addDocuments(ds, fileList) {
+    const files = [...fileList];
+    if (!files.length || app.extracting[ds.id]) return;
+    app.extracting[ds.id] = true;
+    try {
+      for (const file of files) {
+        const index = ds.documents.findIndex(d => d.name === file.name);
+        if (index < 0 && ds.documents.length >= M.MAX_DOCUMENTS) {
+          toast(`"${file.name}" skipped: a PDF data source holds at most ${M.MAX_DOCUMENTS} documents.`, 'error');
+          continue;
+        }
+        try {
+          const response = await fetch(`/extract?name=${encodeURIComponent(file.name)}`, {
+            method: 'POST',
+            headers: { 'Content-Type': file.type || 'application/octet-stream' },
+            body: file,
+          });
+          const data = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(data.detail || `HTTP error ${response.status}`);
+          const doc = M.normalizeDocument(data);
+          if (!doc) throw new Error('No text found.');
+          if (index >= 0) ds.documents.splice(index, 1, doc); else ds.documents.push(doc);
+          toast(`"${file.name}": ${doc.words} words${doc.truncated ? ', cut to fit a prompt' : ''}`, doc.truncated ? 'info' : 'success');
+        } catch (e) {
+          toast(`"${file.name}": ${e.message}`, 'error');
+        }
+      }
+    } finally {
+      delete app.extracting[ds.id];
+    }
+  },
+
+  async removeDocument(ds, doc) {
+    if (!(await ask(`Remove "${doc.name}" from "${ds.label}"?`, 'Remove'))) return;
+    const index = ds.documents.indexOf(doc);
+    if (index >= 0) ds.documents.splice(index, 1);
   },
 
   /* ── drag and drop ──
@@ -687,7 +729,7 @@ const BlockCard = {
     const showMeta = ref(false);
     const b = props.block;
     const icon = computed(() => (b.type === 'agent' ? 'ti-robot'
-      : b.type === 'datasource' ? 'ti-database'
+      : b.type === 'datasource' ? (b.kind === 'pdf' ? 'ti-file-type-pdf' : 'ti-database')
       : b.kind === 'ner' ? 'ti-tags' : b.kind === 'logs' ? 'ti-terminal-2' : 'ti-file-text'));
     const title = computed({
       get: () => (b.type === 'datasource' ? b.label : b.title),
@@ -717,8 +759,25 @@ const BlockCard = {
     const internalModels = computed(() => app.env.models.filter(m => m.name && m.source === 'internal'));
     const externalModels = computed(() => app.env.models.filter(m => m.name && m.source === 'external'));
     const providerNote = m => (app.env.providers.find(p => p.name === m.provider)?.configured === false ? ' (no key)' : '');
+    // PDF data source
+    const docInput = ref(null);
+    const openDoc = ref(null);          // document whose text is shown
+    const fileDrag = ref(false);
+    const docIcon = d => (/\.pdf$/i.test(d.name) ? 'ti-file-type-pdf' : 'ti-file-text');
+    const docStats = d => [d.pages != null ? `${d.pages} page${d.pages === 1 ? '' : 's'}` : '',
+                           `${d.words.toLocaleString()} words`].filter(Boolean).join(' · ');
+    const pickDocuments = event => { const files = event.target.files; actions.addDocuments(b, files).finally(() => { event.target.value = ''; }); };
+    const hasFiles = event => [...(event.dataTransfer?.types || [])].includes('Files');
+    const onFileDragOver = event => { if (b.kind === 'pdf' && hasFiles(event)) { event.preventDefault(); fileDrag.value = true; } };
+    const onFileDrop = event => {
+      fileDrag.value = false;
+      if (b.kind !== 'pdf' || !event.dataTransfer?.files?.length) return;
+      event.preventDefault();
+      actions.addDocuments(b, event.dataTransfer.files);
+    };
     return { app, a: actions, M, showMeta, icon, title, model, status, badge,
-             internalModels, externalModels, providerLabel, providerNote, modelKey: M.modelKey };
+             internalModels, externalModels, providerLabel, providerNote, modelKey: M.modelKey,
+             docInput, openDoc, fileDrag, docIcon, docStats, pickDocuments, onFileDragOver, onFileDrop };
   },
   template: `
   <article :id="'block-' + block.id" class="block" :class="['block-' + block.type, {
@@ -818,7 +877,37 @@ const BlockCard = {
             </select>
           </div>
         </div>
-        <div class="field">
+        <div v-if="block.kind === 'pdf'" class="field doc-zone" :class="{ 'file-over': fileDrag }"
+             @dragover="onFileDragOver" @dragleave="fileDrag = false" @drop="onFileDrop">
+          <label>Documents</label>
+          <ul v-if="block.documents.length" class="doc-list">
+            <li v-for="(d, i) in block.documents" :key="i" class="doc-item">
+              <div class="doc-row">
+                <i class="ti" :class="docIcon(d)"></i>
+                <span class="doc-name" :title="d.name">[[ d.name ]]</span>
+                <span class="doc-stats">[[ docStats(d) ]]</span>
+                <span v-if="d.truncated" class="block-badge warn" title="Too long for one prompt: only the beginning is kept">cut</span>
+                <button class="icon-btn" :class="{ active: openDoc === d.name }" title="Show extracted text"
+                        aria-label="Show extracted text" @click="openDoc = openDoc === d.name ? null : d.name"><i class="ti ti-align-left"></i></button>
+                <button class="icon-btn danger" title="Remove document" aria-label="Remove document"
+                        :disabled="!!app.extracting[block.id]" @click="a.removeDocument(block, d)"><i class="ti ti-x"></i></button>
+              </div>
+              <textarea v-if="openDoc === d.name" class="inp code doc-text" rows="8" readonly :value="d.text" aria-label="Extracted text"></textarea>
+            </li>
+          </ul>
+          <p v-else class="doc-empty">Add PDF or TXT files (or drop them here). Their text is injected into prompts with <code>{{[[ block.label ]]}}</code>.</p>
+          <div class="doc-actions">
+            <button class="tb-btn ghost small" :disabled="!!app.extracting[block.id] || block.documents.length >= M.MAX_DOCUMENTS"
+                    @click="docInput.click()" aria-label="Add documents">
+              <i class="ti" :class="app.extracting[block.id] ? 'ti-loader-2 spin' : 'ti-upload'"></i>
+              [[ app.extracting[block.id] ? 'Converting…' : 'Add PDF or TXT' ]]
+            </button>
+            <input ref="docInput" type="file" multiple hidden accept=".pdf,.txt,.md,application/pdf,text/plain"
+                   class="doc-input" @change="pickDocuments">
+            <span v-if="block.documents.length" class="muted">[[ block.documents.length ]] / [[ M.MAX_DOCUMENTS ]]</span>
+          </div>
+        </div>
+        <div v-else class="field">
           <label>Content</label>
           <textarea v-model="block.content" class="inp code" rows="5"
                     :placeholder="block.kind === 'active' ? 'field1, field2\\nvalue1a, value2a\\nvalue1b, value2b' : 'Enter content, upload a file, or receive it from the bus…'"></textarea>
@@ -829,7 +918,7 @@ const BlockCard = {
             <div class="field"><label>Next topic</label><input v-model="block.nextTopic" class="inp" placeholder="e.g. NEXT_ROW"></div>
             <div class="field"><label>Publish topic</label><input v-model="block.publishTopic" class="inp" placeholder="e.g. CSV_ROW"></div>
           </div>
-          <template v-else>
+          <template v-else-if="block.kind === 'passive'">
             <div class="field"><label>Subscribe topic</label>
               <input v-model="block.subscribeTopic" class="inp" placeholder="Optional: content is replaced by messages on this topic"></div>
             <div class="field-row">
@@ -837,7 +926,7 @@ const BlockCard = {
               <label class="check"><input type="checkbox" v-model="block.splitLastLine"> Split last line</label>
             </div>
           </template>
-          <div class="field"><label>Upload file (appended)</label>
+          <div v-if="block.kind !== 'pdf'" class="field"><label>Upload file (appended)</label>
             <input type="file" accept=".txt,.csv" class="file-inp" @change="a.uploadInto(block, $event)"></div>
         </template>
       </template>
@@ -983,6 +1072,7 @@ const Root = {
         <span class="add-bar-label">Add</span>
         <button class="tb-btn ghost" @click="a.addBlock('agent', 'model')"><i class="ti ti-robot"></i>Agent</button>
         <button class="tb-btn ghost" @click="a.addBlock('datasource', 'passive')"><i class="ti ti-database"></i>Data source</button>
+        <button class="tb-btn ghost" @click="a.addBlock('datasource', 'pdf')"><i class="ti ti-file-type-pdf"></i>PDF</button>
         <button class="tb-btn ghost" @click="a.addBlock('view', 'textual')"><i class="ti ti-file-text"></i>Textual view</button>
         <button class="tb-btn ghost" @click="a.addBlock('view', 'ner')"><i class="ti ti-tags"></i>NER view</button>
         <button class="tb-btn ghost" :disabled="hasLogView" @click="a.addBlock('view', 'logs')"

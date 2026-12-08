@@ -13,3 +13,4 @@ sentence-transformers
 scikit-learn
 pyswip
 httpx
+pypdf>=4.0
