@@ -24,11 +24,83 @@ const app = reactive({
   storedVersion: 0,         // bumped to refresh the Load list
   fresh: false,             // a New Config not written yet (see isPristine)
   extracting: {},           // PDF data source id → true while its files are converted
+  // Mundorum platform sign-in (see platformSignIn). state: checking | open
+  // (standalone, no sign-in) | signin (button shown) | ok (signed in)
+  auth: { state: 'checking', user: null, error: '' },
 });
 
 let lastSavedSignature = null;
 let pristineSignature = null;   // content of the fresh config as created
 let ready = false;          // no saving until the startup config is in place
+
+/* ── server API ──────────────────────────────────────────────────────── */
+
+/* Inside the Mundorum platform the page signs in with the platform's shared
+   auth module (/static/common/auth.js, the same one VP Studio uses). It is
+   loaded only when GET platform says so; standalone (HuggingFace) it is null. */
+let authModule = null;
+const AFTER_SIGNIN_KEY = 'pubsub-agents:after-signin';
+
+/* Every call to this app's API. URLs are relative: the page is served at /
+   standalone and at /agents/ inside the platform. There the shared token
+   goes along; an expired session reloads the page, which asks to sign in. */
+async function api(url, options = {}) {
+  if (!authModule) return fetch(url, options);
+  try {
+    return await authModule.apiFetch(url, options);
+  } catch (e) {
+    if (e instanceof authModule.AuthError) {
+      saveCurrent();
+      window.location.reload();
+    }
+    throw e;
+  }
+}
+
+function loadScript(src) {
+  if (document.querySelector(`script[src="${src}"]`)) return;
+  const script = document.createElement('script');
+  script.src = src;
+  script.async = true;
+  document.head.appendChild(script);
+}
+
+/* Returns true when the app may start: standalone, or signed in. */
+async function platformSignIn() {
+  let platform = {};
+  try {
+    const response = await fetch('platform');
+    if (response.ok) platform = await response.json();
+  } catch { /* an older server without /platform: standalone */ }
+  if (!platform.auth) { app.auth.state = 'open'; return true; }
+
+  const appKey = platform.app || 'agents';
+  loadScript('https://accounts.google.com/gsi/client');
+  try {
+    authModule = await import(platform.authScript || '/static/common/auth.js');
+  } catch (e) {
+    app.auth.state = 'signin';
+    app.auth.error = `Could not load the platform sign-in: ${e.message}`;
+    return false;
+  }
+  let { user, error } = await authModule.initAuth({ app: appKey });
+  if (user) {
+    // Google's callback returns to /agents/ without the original query
+    // (?mode=user, ?setup=…): put it back.
+    let after = null;
+    try { after = sessionStorage.getItem(AFTER_SIGNIN_KEY); sessionStorage.removeItem(AFTER_SIGNIN_KEY); } catch { /* blocked */ }
+    if (after && !window.location.search) history.replaceState(null, '', window.location.pathname + after);
+    app.auth.user = user;
+    app.auth.state = 'ok';
+    return true;
+  }
+  try { if (window.location.search) sessionStorage.setItem(AFTER_SIGNIN_KEY, window.location.search); } catch { /* blocked */ }
+  app.auth.state = 'signin';
+  await nextTick();
+  ({ user, error } = await authModule.initAuth({ app: appKey, buttonEl: document.getElementById('signin-button') }));
+  app.auth.error = error;
+  return false;
+}
 
 /* ── helpers ─────────────────────────────────────────────────────────── */
 
@@ -264,7 +336,7 @@ const actions = {
           continue;
         }
         try {
-          const response = await fetch(`/extract?name=${encodeURIComponent(file.name)}`, {
+          const response = await api(`extract?name=${encodeURIComponent(file.name)}`, {
             method: 'POST',
             headers: { 'Content-Type': file.type || 'application/octet-stream' },
             body: file,
@@ -282,6 +354,13 @@ const actions = {
     } finally {
       delete app.extracting[ds.id];
     }
+  },
+
+  /* Mundorum platform only. */
+  signOut() {
+    saveCurrent();
+    authModule?.signOut();
+    window.location.href = '/';
   },
 
   async removeDocument(ds, doc) {
@@ -355,7 +434,7 @@ const actions = {
     addLog(`Total agents configured: ${agents.length}`, 'info');
     addLog(`Data sources: ${blocks.filter(b => b.type === 'datasource').length}`, 'info');
     try {
-      await streamEvents('/execute', {
+      await streamEvents('execute', {
         data_sources: M.requestDataSources(cfg),
         user_question: '',
         agents: agents.map(a => M.requestAgent(a, app.env.models)),
@@ -386,7 +465,7 @@ const actions = {
       ? `Input: last message published on "${agent.subscribeTopic}"`
       : `No earlier message on "${agent.subscribeTopic || '(no topic)'}": running with ${input ? 'the START message' : 'an empty input'}`, 'info');
     try {
-      await streamEvents('/execute/agent', {
+      await streamEvents('execute/agent', {
         agent: M.requestAgent(agent, app.env.models),
         data_sources: M.requestDataSources(cfg),
         input,
@@ -474,7 +553,7 @@ async function importParsed(json, fallbackTitle, { confirmReplace }) {
 /* ── server events ───────────────────────────────────────────────────── */
 
 async function streamEvents(url, body) {
-  const response = await fetch(url, {
+  const response = await api(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -1016,6 +1095,16 @@ const Root = {
              exportOpts, familySize, duplicateModelKeys, providerLabel, answerAsk };
   },
   template: `
+  <div v-if="app.auth.state === 'checking'" class="loading">Loading…</div>
+  <div v-else-if="app.auth.state === 'signin'" class="signin">
+    <i class="ti ti-topology-star-3 logo-icon"></i>
+    <h1>LLM Agents</h1>
+    <p>Sign in with a pre-authorized Google account.</p>
+    <div id="signin-button"></div>
+    <p v-if="app.auth.error" class="signin-error">[[ app.auth.error ]]</p>
+    <p><a href="/">Mundorum home</a></p>
+  </div>
+  <template v-else>
   <header id="topbar">
     <div class="tb-row">
       <i class="ti ti-topology-star-3 logo-icon" title="Pub/Sub Multi-Agent System"></i>
@@ -1033,6 +1122,15 @@ const Root = {
       <span v-if="app.devMode" class="sys-version" title="System version">v[[ M.SYSTEM_VERSION ]]</span>
       <button v-if="app.devMode" class="icon-btn" title="Environment configuration: models" aria-label="Environment configuration"
               @click="app.modal = 'env'"><i class="ti ti-adjustments"></i></button>
+      <template v-if="app.auth.user">
+        <span class="tb-divider"></span>
+        <a class="icon-btn" href="/" title="Mundorum home" aria-label="Mundorum home"><i class="ti ti-apps"></i></a>
+        <span class="user-chip" :title="app.auth.user.email">
+          <img v-if="app.auth.user.picture" :src="app.auth.user.picture" alt="" referrerpolicy="no-referrer">
+          <i v-else class="ti ti-user"></i>
+        </span>
+        <button class="icon-btn" title="Sign out" aria-label="Sign out" @click="a.signOut()"><i class="ti ti-logout"></i></button>
+      </template>
     </div>
     <div class="tb-row toolbar">
       <button class="tb-btn ghost" :disabled="!!app.running" @click="a.newConfig()"><i class="ti ti-file-plus"></i>New Config</button>
@@ -1223,6 +1321,8 @@ const Root = {
     </div>
   </div>
 
+  </template>
+
   <div class="toasts">
     <div v-for="t in app.toasts" :key="t.id" class="toast" :class="t.kind">
       <i class="ti" :class="t.kind === 'error' ? 'ti-alert-triangle' : t.kind === 'success' ? 'ti-circle-check' : 'ti-info-circle'"></i>[[ t.msg ]]
@@ -1236,7 +1336,7 @@ const Root = {
 async function loadEnvironment() {
   let server = null;
   try {
-    const response = await fetch('/environment');
+    const response = await api('environment');
     if (response.ok) server = await response.json();
   } catch { /* offline: handled below */ }
   app.env.providers = server?.providers || [];
@@ -1250,6 +1350,7 @@ async function loadEnvironment() {
 }
 
 async function start() {
+  if (!(await platformSignIn())) return;
   const params = new URLSearchParams(window.location.search);
   app.devMode = !['user', 'final'].includes(params.get('mode'));   // final: 1.x name
   await loadEnvironment();

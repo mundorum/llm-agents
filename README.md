@@ -178,6 +178,11 @@ Web UI (Vue 3) → FastAPI Server → Message Bus
 - **LLM Runtime**: Ollama (internal), OpenAI-compatible providers via `llm_gateway.py` (external)
 - **Orchestration**: Custom pub/sub message bus
 
+## Deployment
+
+- **HuggingFace Space** (this repository's `origin`): the Docker image runs Ollama inside the container and pulls its models at start.
+- **Mundorum platform**: the same code runs as *LLM Agents* at `/agents/` of the [Mundorum platform](https://github.com/mundorum/platform), behind its shared Google sign-in, through the GitHub mirror [mundorum/llm-agents](https://github.com/mundorum/llm-agents) (a git submodule there). It uses the host's Ollama and the platform's key files. See docs/ARCHITECTURE.md, *Mundorum platform*.
+
 ## Developer documentation
 
 - [CLAUDE.md](CLAUDE.md): orientation and the rules that are easy to break

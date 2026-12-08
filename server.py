@@ -1,4 +1,4 @@
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Depends, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse, FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -13,12 +13,31 @@ import re
 import csv
 import io
 import threading
+import hmac
 
 import llm_gateway
 import documents
 
 # System version (not the version of a user's configuration).
 SYSTEM_VERSION = "2.0"
+
+# ── Deployment settings ─────────────────────────────────────────────────────
+# Every one is optional: unset, the app runs standalone as on HuggingFace.
+# Inside the Mundorum platform (docs/ARCHITECTURE.md, "Mundorum platform"):
+#   MUNDORUM_PLATFORM=1  the page requires the platform's shared sign-in
+#   AGENTS_API_KEY       the API answers only requests carrying
+#                        "Authorization: Bearer <key>" (the platform's proxy)
+#   OLLAMA_BASE_URL      Ollama server for internal LLMs (e.g. the host's)
+PLATFORM_MODE = os.environ.get("MUNDORUM_PLATFORM", "").strip().lower() in ("1", "true", "yes")
+OLLAMA_BASE_URL = os.environ.get("OLLAMA_BASE_URL", "").strip() or "http://localhost:11434"
+
+def require_service_key(authorization: str = Header(default="")):
+    """With AGENTS_API_KEY set, API calls must come from the platform's proxy."""
+    key = os.environ.get("AGENTS_API_KEY", "")
+    if key and not hmac.compare_digest(authorization.encode(), f"Bearer {key}".encode()):
+        raise HTTPException(status_code=401, detail="Missing or invalid service key.")
+
+api_auth = [Depends(require_service_key)]
 
 # Import transformers for NER
 try:
@@ -212,7 +231,7 @@ def create_event(event_type: str, **kwargs):
 
 # Get LLM instance
 def get_llm(model_name: str):
-    return Ollama(model=model_name, temperature=0.1)
+    return Ollama(model=model_name, temperature=0.1, base_url=OLLAMA_BASE_URL)
 
 # NER pipeline cache
 _ner_pipelines = {}
@@ -828,6 +847,8 @@ def load_default_models() -> List[Dict]:
 @app.on_event("startup")
 def startup_event():
     print(f"Pub/Sub Multi-Agent System {SYSTEM_VERSION} ready. Database will initialize on first SQL agent execution.")
+    print(f"Ollama: {OLLAMA_BASE_URL}; Mundorum platform sign-in: {'on' if PLATFORM_MODE else 'off'}; "
+          f"service key: {'required' if os.environ.get('AGENTS_API_KEY') else 'off'}")
 
 @app.get("/")
 async def root():
@@ -837,7 +858,13 @@ async def root():
         return FileResponse(index_file)
     return {"message": "Place index.html in the static/ directory"}
 
-@app.get("/environment")
+@app.get("/platform")
+def platform():
+    """Public: whether this deployment runs inside the Mundorum platform, where
+    the page signs in with the platform's shared auth module before any API call."""
+    return {"auth": PLATFORM_MODE, "app": "agents", "authScript": "/static/common/auth.js"}
+
+@app.get("/environment", dependencies=api_auth)
 def environment():
     """System version, default model list and external provider status (never keys)."""
     return {
@@ -846,7 +873,7 @@ def environment():
         "providers": llm_gateway.configured_providers(),
     }
 
-@app.post("/execute")
+@app.post("/execute", dependencies=api_auth)
 async def execute(request: ExecutionRequest):
     """Execute the pub/sub agent system with streaming logs"""
     return StreamingResponse(
@@ -854,7 +881,7 @@ async def execute(request: ExecutionRequest):
         media_type="text/event-stream"
     )
 
-@app.post("/execute/agent")
+@app.post("/execute/agent", dependencies=api_auth)
 async def execute_agent_alone(request: SingleAgentRequest):
     """Execute a single agent alone with streaming logs"""
     return StreamingResponse(
@@ -862,7 +889,7 @@ async def execute_agent_alone(request: SingleAgentRequest):
         media_type="text/event-stream"
     )
 
-@app.post("/extract")
+@app.post("/extract", dependencies=api_auth)
 async def extract_document(request: Request, name: str = "document.pdf"):
     """Text of one PDF or TXT file for a PDF data source. The body is the
     file's raw bytes; `name` is its file name. Nothing is stored.
@@ -884,7 +911,7 @@ async def health():
     """Health check endpoint"""
     return {"status": "ok", "version": SYSTEM_VERSION}
 
-@app.get("/status")
+@app.get("/status", dependencies=api_auth)
 def status():
     return {"ready": db_ready}
 

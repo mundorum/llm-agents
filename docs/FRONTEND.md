@@ -34,8 +34,20 @@ The UI uses the same stack as Mundorum noid and VP Studio, with no build step:
 | `storedVersion` | counter bumped to refresh the Load list (localStorage is not reactive) |
 | `fresh` | the open config is an untouched New Config not written yet |
 | `extracting` | PDF data source id → `true` while its files are being converted (`addDocuments`) |
+| `auth` | `{state: checking\|open\|signin\|ok, user, error}`: Mundorum platform sign-in; `open` = standalone |
 
 Module-level variables: `lastSavedSignature` (JSON of the last written document without `updatedAt`), `pristineSignature`, and `ready` (no saving until startup finishes).
+
+## Server calls and URLs
+
+- **Every call to this app's API goes through `api(url, options)`**: plain `fetch` standalone, the platform's `apiFetch` (adds the shared token) inside the platform. On an expired session (`AuthError`) it saves and reloads, which shows the sign-in screen. Only `GET platform` (before `api` is set up) and `?setup=<url>` (an outside URL) use `fetch` directly.
+- **URLs are relative** (`environment`, `execute`, `execute/agent`, `extract?name=…`, and `static/…` in index.html), so the page works at `/` and at `/agents/`. Modules import each other relatively (`./configmodel.js`).
+
+## Mundorum platform
+
+- `platformSignIn()` loads Google's GSI script and `authScript` (`/static/common/auth.js`, served by the platform), then `initAuth({app: 'agents'})`. With a user: `auth.state = 'ok'`. Without: it saves `location.search` in sessionStorage (`pubsub-agents:after-signin`), sets `auth.state = 'signin'`, and renders Google's button into `#signin-button`. Google's callback returns to `/agents/?auth_token=…` without the original query; after sign-in it is put back with `history.replaceState`, so links such as `?mode=user&setup=…` survive the sign-in.
+- Root renders *Loading…* (`checking`), the sign-in screen (`signin`), or the app (`open`, `ok`). Toasts are outside that switch.
+- Signed in, the topbar ends with *Mundorum home* (`/`), the user's picture (title = email) and *Sign out* (`actions.signOut`: save, `signOut()`, go to `/`).
 
 ## Persistence rules
 
@@ -47,8 +59,9 @@ Module-level variables: `lastSavedSignature` (JSON of the last written document 
 
 ## Startup (`start()`)
 
+0. `platformSignIn()`: `GET platform`. Standalone → `auth.state = 'open'`. Inside the Mundorum platform → sign in first (see *Mundorum platform*); signed out, `start()` stops at the sign-in screen.
 1. `?mode=user` or `?mode=final` → User Mode.
-2. `loadEnvironment()`: `GET /environment`. The model list is `localStorage env.models`, else the server defaults. A deep watch then persists edits.
+2. `loadEnvironment()`: `GET environment`. The model list is `localStorage env.models`, else the server defaults. A deep watch then persists edits.
 3. `?setup=<url>`: fetch and import (2.0, 1.x or package); otherwise open the stored current config, otherwise a fresh New Config.
 4. `ready = true`, `saveCurrent()` (no-op when pristine), tab title follows the config title, unload listeners registered.
 

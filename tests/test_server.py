@@ -84,4 +84,27 @@ body4 = {"data_sources": [{"label": "nerjson", "content": ner},
 ev = events(c.post('/execute', json=body4))
 assert any(e['type'] == 'agent_completed' for e in ev)
 assert not any(e.get('datasource') == 'paper' for e in ev), [e for e in ev if e.get('datasource') == 'paper']
+
+# standalone (the test server sets no platform variables): no sign-in, no service key
+assert c.get('/platform').json() == {"auth": False, "app": "agents", "authScript": "/static/common/auth.js"}
+assert c.get('/environment').status_code == 200
+
+# Mundorum platform: with AGENTS_API_KEY, the API needs the proxy's bearer key;
+# the page, static files, /platform and /health stay public
+import os, asyncio
+async def in_process(calls):
+    """Status codes of (method, path, headers) calls made to the app in this process."""
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=server.app), base_url='http://app') as ac:
+        return [(await ac.request(method, path, headers=headers)).status_code for method, path, headers in calls]
+os.environ['AGENTS_API_KEY'] = 'test-service-key'
+try:
+    api = [('GET', '/environment'), ('GET', '/status'), ('POST', '/execute'), ('POST', '/execute/agent'), ('POST', '/extract')]
+    codes = asyncio.run(in_process([(m, p, {}) for m, p in api] + [(m, p, {'Authorization': 'Bearer wrong'}) for m, p in api]))
+    assert codes == [401] * 10, codes
+    public = ['/', '/platform', '/health', '/static/js/app.js']
+    codes = asyncio.run(in_process([('GET', '/environment', {'Authorization': 'Bearer test-service-key'})] + [('GET', p, {}) for p in public]))
+    assert codes == [200] * 5, codes
+finally:
+    del os.environ['AGENTS_API_KEY']
+assert server.get_llm('phi4-mini').base_url == server.OLLAMA_BASE_URL
 print("ALL OK")

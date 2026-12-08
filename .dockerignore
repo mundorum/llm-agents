@@ -1,0 +1,22 @@
+# Build context is this project's root, both on HuggingFace and in the
+# Mundorum platform (docker-compose.yml there). The Dockerfile copies files
+# one by one, but everything not listed here is still sent to the builder.
+
+# secrets and local env (never in a build context)
+secrets/
+.env
+.env.*
+*.key
+
+# dev state
+.venv/
+**/__pycache__/
+**/*.pyc
+*.db
+*.db.wal
+tests/
+.pytest_cache/
+
+# VCS / tooling
+.git/
+.claude/

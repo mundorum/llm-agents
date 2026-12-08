@@ -4,7 +4,7 @@ Orientation for working on this repository. Read this first, then the doc that m
 
 | Task touches… | Read |
 |---|---|
-| server, bus, agents, events, models, gateway, PDF sources | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| server, bus, agents, events, models, gateway, PDF sources, Mundorum platform | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | UI, saving, versions, drag and drop, modes | [docs/FRONTEND.md](docs/FRONTEND.md) |
 | config JSON, local storage, requests, 1.x migration | [docs/CONFIG_FORMAT.md](docs/CONFIG_FORMAT.md) |
 | running, testing, deploying, step-by-step recipes | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) |
@@ -14,7 +14,7 @@ The other files in `docs/` (QUICK_START, TUTORIAL, EXAMPLES, *_GUIDE, ENHANCEMEN
 
 ## What this is
 
-Pub/Sub Multi-Agent System, **system version 2.0**. A FastAPI server runs a publish/subscribe bus of agents (Ollama LLMs, transformers NER, external OpenAI-compatible LLMs, DuckDB SQL, SWI-Prolog, NER→Prolog) and streams events (SSE) to a Vue 3 single page that edits the composition as a vertical stack of blocks. Deployed as a HuggingFace Docker Space (the `origin` remote): pushing `main` rebuilds the Space.
+Pub/Sub Multi-Agent System, **system version 2.0**. A FastAPI server runs a publish/subscribe bus of agents (Ollama LLMs, transformers NER, external OpenAI-compatible LLMs, DuckDB SQL, SWI-Prolog, NER→Prolog) and streams events (SSE) to a Vue 3 single page that edits the composition as a vertical stack of blocks. Deployed as a HuggingFace Docker Space (the `origin` remote): pushing `main` rebuilds the Space. Also part of the Mundorum platform (`~/git/mundorum/platform`) as **LLM Agents** at `/agents/`, through the GitHub mirror (the `github` remote, `mundorum/llm-agents`) cloned as the submodule `agents/app`. Push `main` to both remotes.
 
 ## Map
 
@@ -39,6 +39,8 @@ Pub/Sub Multi-Agent System, **system version 2.0**. A FastAPI server runs a publ
 - **All saving goes through `saveCurrent()`** in app.js. Autosave (no `announce`) must skip an untouched New Config (`isPristine()`). `createVersion` writes the previous version from memory, not from storage.
 - **No `window.confirm/alert/prompt`**: they fail silently in the HF Space iframe. Use `await ask(message, okLabel)`.
 - **API keys never reach the browser.** `/environment` only reports `configured: true/false` per provider.
+- **Relative URLs, calls through `api()`.** The page runs at `/` (HF) and at `/agents/` (Mundorum platform), so write `fetch`-style URLs as `environment`, `execute`, `static/...`, never `/environment`, and call the server with `api()` (it adds the platform token). A new endpoint that touches data or models gets `dependencies=api_auth`, and must be added to `API_PATHS` in the platform's `agents/server/agents_app/views.py`.
+- **Two deployments, one codebase.** Platform behaviour is switched on only by env vars (`MUNDORUM_PLATFORM`, `AGENTS_API_KEY`, `OLLAMA_BASE_URL`) and the `WITH_OLLAMA` build argument; unset, the HF Space must behave as before. See ARCHITECTURE.md, *Mundorum platform*.
 - **User Mode** is the name for Development Mode switched off (`?mode=user`; `?mode=final` is the 1.x name and still works). Presentation choices, such as a textual view's Raw/Markdown, are made in Development Mode and applied silently in User Mode.
 - **New server file?** Add a `COPY` line to the Dockerfile. The image runs Python 3.11, the local venv 3.12, so check syntax with `uv run --no-project --python 3.11 python -m py_compile <file>`.
 - **Changing the default Ollama models?** Update both `default_models.json` and the `ollama pull` lines in the Dockerfile.

@@ -31,12 +31,15 @@ Browser (Vue 3, static/js)                         Server (FastAPI, server.py)
 |---|---|
 | `GET /` | `static/index.html` |
 | `GET /static/...` | static files |
+| `GET /platform` | `{auth, app: "agents", authScript}`: whether the page must sign in with the Mundorum platform first (see *Mundorum platform*). Public |
 | `GET /environment` | `{systemVersion, defaultModels, providers:[{name,label,configured}]}`; never keys |
 | `POST /execute` | full pipeline; body `ExecutionRequest`; SSE response |
 | `POST /execute/agent` | one agent alone; body `SingleAgentRequest`; SSE response |
 | `POST /extract?name=<file name>` | PDF data source: body = the file's raw bytes (PDF or TXT, at most 20 MB); returns `{name, text, pages, words, truncated}`, or 422/413 `{detail}`. Nothing is stored |
 | `GET /health` | `{status:"ok", version}` |
 | `GET /status` | `{ready: db_ready}` (DuckDB initialized?) |
+
+`/`, `/static/...`, `/platform` and `/health` are always public. The other endpoints require `Authorization: Bearer <AGENTS_API_KEY>` when that variable is set (`require_service_key`, 401 otherwise); standalone it is unset and they are open.
 
 SSE framing: each event is `data: <json>\n\n` (`create_event`). The browser parser (`streamEvents`) buffers across reads and skips malformed lines.
 
@@ -99,7 +102,7 @@ The template values are `{input, question, <data source labels>}`. `input` and `
 
 - **external** (LLM only): `await llm_gateway.chat(provider, name, [{role:user, content: prompt}], temperature=0.1)`.
 - **internal NER**: transformers `pipeline("ner", aggregation_strategy="simple")`, cached per model, downloaded on first use. The text is the rendered prompt (empty → input). Output JSON `{text, entities:[{text, entity_type, start, end, score}]}`, which is what the NER view and `ner2prolog` read.
-- **internal LLM**: `langchain_community.llms.Ollama(model, temperature=0.1).invoke`, run with `asyncio.to_thread` so the event stream keeps flowing.
+- **internal LLM**: `langchain_community.llms.Ollama(model, temperature=0.1, base_url=OLLAMA_BASE_URL).invoke`, run with `asyncio.to_thread` so the event stream keeps flowing. `OLLAMA_BASE_URL` defaults to `http://localhost:11434`.
 
 ## External model gateway (`llm_gateway.py`)
 
@@ -140,7 +143,34 @@ When adding an event, emit it in server.py, handle it in `handleEvent` (app.js),
 
 ## Deployment
 
-- `Dockerfile`: python:3.11-slim, apt `curl zstd swi-prolog`, Ollama install script, `pip install -r requirements.txt` (pypdf for PDF sources), explicit `COPY` of each server file plus `static/` and `data/`. Port 7860. `start.sh` starts `ollama serve`, pulls `phi4-mini`, `MedAIBase/MedGemma1.5:4b` and `deepseek-coder:1.3b`, then runs uvicorn. NER models download on first use.
+- `Dockerfile`: python:3.11-slim, apt `curl zstd swi-prolog`, the Ollama install script (only with the build argument `WITH_OLLAMA=1`, the default), `pip install -r requirements.txt` (pypdf for PDF sources), explicit `COPY` of each server file plus `static/`, `data/` and `start.sh`. Port 7860. `start.sh`: with `WITH_OLLAMA=1` it starts `ollama serve` and pulls `phi4-mini`, `MedAIBase/MedGemma1.5:4b` and `deepseek-coder:1.3b`; then it runs uvicorn. NER models download on first use.
+- The build context is this project's root, on HuggingFace and in the Mundorum platform alike. `.dockerignore` keeps `secrets/`, `.venv/`, `tests/` and `.git/` out of it.
 - `secrets/` is never copied. On the Space, keys are Space secrets (env vars).
 - HF docs say Docker Spaces run as UID 1000, while the image keeps Ollama data in `/root/.ollama`. This has worked since 1.x; it is the first place to look if model writes ever fail.
 - The page is shown inside an iframe on huggingface.co, so the UI uses `localStorage` (partitioned per site by browsers, still works), no `window.confirm` (see DECISIONS.md), and downloads through `<a download>`.
+
+## Mundorum platform
+
+The same code runs inside the Mundorum platform (`~/git/mundorum/platform`, GitHub `mundorum/platform`) as **LLM Agents**, at `/agents/`, next to noid and VP Studio. The platform holds this repository as the git submodule `agents/app`, cloned from the GitHub mirror `mundorum/llm-agents`, and runs it as its own container. Nothing changes standalone: every platform behaviour is switched on by the container's environment.
+
+```
+browser ─▶ platform Django server: /agents/<path> ─▶ agents container :7860/<path>
+             public:  "", static/…, platform, health         (no key sent)
+             API:     environment, status, execute,          shared DRF token required;
+                      execute/agent, extract                 forwarded with Bearer AGENTS_API_KEY
+```
+
+| Setting | Standalone (HF) | Platform (`docker-compose.yml` there) |
+|---|---|---|
+| build argument `WITH_OLLAMA` | `1`: Ollama installed and run in the container | `0`: no Ollama in the image |
+| `OLLAMA_BASE_URL` | unset → `http://localhost:11434` | the Docker host's Ollama, `http://host.docker.internal:11434` (as noid) |
+| provider keys | Space secrets (`<PROVIDER>_API_KEY` env vars) | files `secrets/<provider>_api_key` mounted at `/run/secrets` (as noid and VP Studio; never env vars) |
+| `MUNDORUM_PLATFORM` | unset | `1`: `/platform` reports `auth: true`, so the page signs in first |
+| `AGENTS_API_KEY` | unset | shared secret with the platform server; the API refuses calls without it |
+
+- **Sign-in.** The page always calls `GET platform` first. With `auth: true` it loads the platform's `/static/common/auth.js` (the module VP Studio uses) and Google's GSI script, and calls `initAuth({app: 'agents'})`. Signed out, it shows a sign-in screen; Google's callback returns to `/agents/?auth_token=…`. Signed in, every API call goes through `apiFetch`, which adds `Authorization: Token <token>`; the platform's proxy (`agents/server/agents_app/views.py` there) checks it and replaces it with the service key. See FRONTEND.md, *Mundorum platform*.
+- **Relative URLs.** The page and its requests use relative URLs (`static/…`, `environment`, `execute`, …), so they resolve under `/` standalone and under `/agents/` in the platform. Never write an absolute `/path` for this app's own resources; the only absolute URL is the platform's auth module.
+- **Storage** is unchanged: configurations stay in the browser's local storage (the platform's origin, keys prefixed `pubsub-agents:`).
+- **Not yet shared with the platform:** its LLM gateway (`server/llm/`, with usage logging and per-user limits). This app keeps its own `llm_gateway.py`, which reads the same key files.
+- **Updating the platform.** Commit and push here, to both remotes (DEVELOPMENT.md, *Deploying*), then in the platform: `cd agents/app && git pull`, and commit the moved submodule pointer there.
+
