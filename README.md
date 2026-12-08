@@ -155,7 +155,7 @@ Each `stack` entry is a row of one or two blocks. External models are referenced
 
 ## URL parameters
 
-- `?mode=final`: start with development mode off (presentation mode)
+- `?mode=user`: start in user mode, i.e. with development mode off (`?mode=final`, the 1.x name, still works). In user mode, blocks hidden with the eye icon disappear and a textual view shows its content as Raw or Markdown, whichever was chosen in development mode.
 - `?setup=<url>`: load a configuration (2.0, 1.x or version package) from a URL
 
 ## Architecture

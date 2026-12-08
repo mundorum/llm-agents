@@ -42,7 +42,8 @@ EXPOSE 7860
 ENV OLLAMA_HOST=0.0.0.0:11434
 ENV PYTHONUNBUFFERED=1
 
-# Create startup script - only phi4-mini and biomistral for free tier
+# Startup script: pull the internal Ollama models of default_models.json
+# (keep both lists in step); NER models download on first use.
 RUN echo '#!/bin/bash\n\
 set -e\n\
 \n\

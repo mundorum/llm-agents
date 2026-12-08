@@ -16,6 +16,7 @@ const app = reactive({
   running: null,            // null | 'all' | <agent block id>
   agentStatus: {},          // block id → { state: running|done|error, message }
   modal: null,              // null | load | version | export | env
+  ask: null,                // open confirmation: { message, okLabel, resolve }
   showConfigMeta: false,
   drag: { armed: null, blockId: null, rowId: null, zone: null },
   toasts: [],
@@ -52,6 +53,20 @@ function readFileText(file) {
     reader.onerror = () => reject(reader.error);
     reader.readAsText(file);
   });
+}
+
+/* In-page confirmation (window.confirm is blocked in sandboxed iframes such as
+   a HuggingFace Space without allow-modals). Resolves true or false. */
+function ask(message, okLabel = 'Delete') {
+  return new Promise(resolve => {
+    if (app.ask) app.ask.resolve(false);
+    app.ask = { message, okLabel, resolve };
+  });
+}
+function answerAsk(value) {
+  const pending = app.ask;
+  app.ask = null;
+  if (pending) pending.resolve(value);
 }
 
 /* ── persistence ─────────────────────────────────────────────────────── */
@@ -122,11 +137,11 @@ const actions = {
     }
   },
 
-  deleteStored(summary) {
+  async deleteStored(summary) {
     const isCurrent = summary.id === app.cfg.id;
     const msg = `Delete "${summary.title}" v${summary.version} from local storage?` +
                 (isCurrent ? '\nIt is the configuration open now; a new one will be started.' : '');
-    if (!confirm(msg)) return;
+    if (!(await ask(msg))) return;
     M.storage.remove(summary.id);
     if (isCurrent) {
       setConfig(M.newConfig());
@@ -146,7 +161,7 @@ const actions = {
     if (!file) return;
     try {
       const json = JSON.parse(await readFileText(file));
-      importParsed(json, file.name.replace(/\.json$/i, ''), { confirmReplace: true });
+      await importParsed(json, file.name.replace(/\.json$/i, ''), { confirmReplace: true });
     } catch (e) {
       toast(`Import failed: ${e.message}`, 'error');
     }
@@ -166,15 +181,20 @@ const actions = {
     app.modal = null;
   },
 
-  /* Store the current version as is, linked to a new copy with a new id and
-     label; work continues on the copy. */
+  /* Store the current version as it is in memory (not the last saved copy),
+     linked to a new copy with a new id and label; work continues on the copy. */
   createVersion(label) {
     if (app.running) return false;
-    if (!saveCurrent()) return false;
-    const oldDoc = M.storage.load(app.cfg.id);
     const newId = M.newConfigId();
+    const oldDoc = M.toDocument(app.cfg, { results: true });
+    oldDoc.updatedAt = new Date().toISOString();
     oldDoc.nextVersion = newId;
-    try { M.storage.save(oldDoc); } catch (e) { toast(`Could not store the version: ${e.message}`, 'error'); return false; }
+    try { M.storage.save(oldDoc); } catch (e) {
+      const full = e && (e.name === 'QuotaExceededError' || e.code === 22);
+      toast(full ? 'Local storage is full: export your configuration and delete old ones (Load Config).'
+                 : `Could not store the version: ${e.message}`, 'error');
+      return false;
+    }
     const previous = app.cfg.version;
     const now = new Date().toISOString();
     Object.assign(app.cfg, { id: newId, version: label, previousVersion: oldDoc.id, nextVersion: null, createdAt: now, updatedAt: now });
@@ -196,9 +216,9 @@ const actions = {
     nextTick(() => document.getElementById(`block-${block.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
   },
 
-  removeBlock(block) {
+  async removeBlock(block) {
     const name = block.type === 'datasource' ? block.label : block.title;
-    if (!confirm(`Delete "${name}"?`)) return;
+    if (!(await ask(`Delete "${name}"?`))) return;
     const row = app.cfg.rows.find(r => r.blocks.includes(block));
     if (!row) return;
     row.blocks.splice(row.blocks.indexOf(block), 1);
@@ -336,8 +356,8 @@ const actions = {
       m.provider = '';
     }
   },
-  resetModels() {
-    if (!confirm('Replace the model list with the original model set?')) return;
+  async resetModels() {
+    if (!(await ask('Replace the model list with the original model set?', 'Reset'))) return;
     M.storage.clearEnv();
     app.env.models = app.env.defaults.map(m => ({ ...m }));
   },
@@ -363,13 +383,13 @@ function moveBlock(blockId, targetRow, zone) {
   }
 }
 
-function importParsed(json, fallbackTitle, { confirmReplace }) {
+async function importParsed(json, fallbackTitle, { confirmReplace }) {
   const parsed = M.parseImport(json, fallbackTitle);
   saveCurrent();
   if (parsed.kind === 'package') {
     const existing = parsed.configs.filter(c => M.storage.has(c.id));
     if (confirmReplace && existing.length &&
-        !confirm(`${existing.length} of the ${parsed.configs.length} versions in this package are already in local storage. Replace them?`)) return;
+        !(await ask(`${existing.length} of the ${parsed.configs.length} versions in this package are already in local storage. Replace them?`, 'Replace'))) return;
     for (const c of parsed.configs) M.storage.save(M.toDocument(c, { results: true }));
     // continue on the latest version: no successor inside the package
     const ids = new Set(parsed.configs.map(c => c.id));
@@ -383,9 +403,9 @@ function importParsed(json, fallbackTitle, { confirmReplace }) {
   const cfg = parsed.config;
   if (confirmReplace && M.storage.has(cfg.id) && cfg.id !== app.cfg.id) {
     const stored = M.storage.load(cfg.id);
-    if (!confirm(`"${stored.title}" v${stored.version} (saved ${fmtDate(stored.updatedAt)}) is already in local storage with this ID. Replace it with the imported file?`)) return;
+    if (!(await ask(`"${stored.title}" v${stored.version} (saved ${fmtDate(stored.updatedAt)}) is already in local storage with this ID. Replace it with the imported file?`, 'Replace'))) return;
   } else if (confirmReplace && cfg.id === app.cfg.id &&
-             !confirm('The imported file is the configuration open now. Replace your current work with it?')) {
+             !(await ask('The imported file is the configuration open now. Replace your current work with it?', 'Replace'))) {
     return;
   }
   setConfig(cfg);
@@ -618,11 +638,13 @@ const TextualView = {
   props: ['view'],
   setup(props) {
     const html = computed(() => (props.view.content ? DOMPurify.sanitize(marked.parse(props.view.content)) : ''));
-    return { html, empty: M.VIEW_KINDS.textual.empty };
+    return { app, html, empty: M.VIEW_KINDS.textual.empty };
   },
+  /* The Raw/Markdown choice is part of the configuration: set in development
+     mode, applied as is in user mode. */
   template: `
-  <div class="field">
-    <div class="seg">
+  <div v-if="app.devMode" class="field">
+    <div class="seg" title="How this view shows its content in user mode">
       <button :class="{active: view.renderMode !== 'markdown'}" @click="view.renderMode = 'raw'">Raw</button>
       <button :class="{active: view.renderMode === 'markdown'}" @click="view.renderMode = 'markdown'">Markdown</button>
     </div>
@@ -709,7 +731,7 @@ const BlockCard = {
           <i class="ti ti-info-circle"></i>
         </button>
         <template v-if="app.devMode">
-          <button class="icon-btn" :title="block.visible ? 'Visible in final mode' : 'Hidden in final mode'"
+          <button class="icon-btn" :title="block.visible ? 'Visible in user mode' : 'Hidden in user mode'"
                   @click="block.visible = !block.visible"><i class="ti" :class="block.visible ? 'ti-eye' : 'ti-eye-off'"></i></button>
           <button class="icon-btn danger" title="Delete block" @click="a.removeBlock(block)"><i class="ti ti-trash"></i></button>
         </template>
@@ -886,7 +908,7 @@ const Root = {
 
     return { app, a: actions, M, importInput, startImport, rowBlocks, visibleRows, hasAgents, hasLogView, rowClasses,
              showOlder, storedList, fmtDate, versionDraft, versionError, nextVersionTitle, openVersionDialog, confirmVersion,
-             exportOpts, familySize, duplicateModelKeys, providerLabel };
+             exportOpts, familySize, duplicateModelKeys, providerLabel, answerAsk };
   },
   template: `
   <header id="topbar">
@@ -1082,6 +1104,17 @@ const Root = {
     </div>
   </div>
 
+  <!-- Confirmation (above any open dialog) -->
+  <div v-if="app.ask" class="modal-backdrop ask-backdrop" @click.self="answerAsk(false)" @keydown.esc="answerAsk(false)">
+    <div class="modal-card narrow" role="alertdialog" aria-modal="true">
+      <div class="modal-body"><p class="ask-msg">[[ app.ask.message ]]</p></div>
+      <div class="modal-actions">
+        <button class="tb-btn ghost" @click="answerAsk(false)">Cancel</button>
+        <button class="tb-btn danger" @click="answerAsk(true)" v-focus>[[ app.ask.okLabel ]]</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toasts">
     <div v-for="t in app.toasts" :key="t.id" class="toast" :class="t.kind">
       <i class="ti" :class="t.kind === 'error' ? 'ti-alert-triangle' : t.kind === 'success' ? 'ti-circle-check' : 'ti-info-circle'"></i>[[ t.msg ]]
@@ -1110,7 +1143,7 @@ async function loadEnvironment() {
 
 async function start() {
   const params = new URLSearchParams(window.location.search);
-  app.devMode = params.get('mode') !== 'final';
+  app.devMode = !['user', 'final'].includes(params.get('mode'));   // final: 1.x name
   await loadEnvironment();
 
   const setupUrl = params.get('setup');
@@ -1120,7 +1153,7 @@ async function start() {
       const response = await fetch(setupUrl);
       if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
       const name = decodeURIComponent(setupUrl.split('/').pop().split('?')[0]).replace(/\.json$/i, '');
-      importParsed(await response.json(), name, { confirmReplace: false });
+      await importParsed(await response.json(), name, { confirmReplace: false });
       lastSavedSignature = null;   // saved once ready
       addLog(`Initial setup loaded from ${setupUrl}`, 'success');
       loaded = true;
