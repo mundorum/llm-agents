@@ -1,15 +1,15 @@
 ---
-title: Pub/Sub Multi-Agent System with Components
+title: Pub/Sub Multi-Agent (All Versions)
 emoji: 📡
 colorFrom: purple
 colorTo: pink
 sdk: docker
 pinned: false
 license: gpl-3.0
-short_description: Agent with Publish/Subscribe and Components
+short_description: Agent with Publish/Subscribe -- All Versions Together
 ---
 
-# Pub/Sub Multi-Agent System
+# Pub/Sub Multi-Agent System — version 2.0
 
 A dynamic multi-agent orchestration system using publish/subscribe architecture with small language models.
 
@@ -21,6 +21,18 @@ This system allows you to create and orchestrate multiple AI agents that communi
 - Publishes results to new topics
 - Uses configurable language models
 
+## What's new in 2.0
+
+- **Mundorum look and stack**: the UI uses the same palette (Marginalium design tokens), Vue 3, Tabler icons, marked and DOMPurify as the `noid/` editor of the Mundorum platform, so the two can be integrated.
+- **One block stack**: agents, data sources and views live in a single vertical stack. Each row holds one block or two side by side. In development mode, drag a block by its handle: drop it on the upper or lower half of a row to put it in its own row before or after, or on the left or right edge of a one-block row to place it beside that block.
+- **Run everything or one agent**: *Run all* runs the whole composition; each agent's ▶ button runs that agent alone (both modes), using the last message seen on its subscribe topic as input. Its output reaches views and passive data sources, but no other agent.
+- **Metadata**: every block, and the configuration itself, has a hidden description, shown and edited with its ⓘ icon (both modes).
+- **`{{name}}` injection**: placeholders now use double braces, e.g. `{{input}}`, `{{question}}`, `{{MyDataSource}}` (case-insensitive, inner spaces allowed). 1.x configs are converted on import.
+- **Named, identified configurations**: the title is the configuration name (editable); each configuration has a hidden unique ID (a 128-bit hex hash).
+- **Local storage**: *Save Config* / *Load Config* use the browser's local storage; *Import Config* / *Export Config* use files (exported as `<title>_v<version>.json`). The current configuration is also saved automatically whenever a run (total or partial) starts and when the page is closed or hidden, and reopened when the app loads. *New Config* starts an empty `Config <date> <time>` at version 1.0.
+- **Versioning**: *New version* stores the current version unchanged and continues on a copy with a new ID and a new version label; the two are linked (`nextVersion` / `previousVersion`). *Export Config → Version package* writes every linked version as `{"versions": {"1.0": {...}, "1.1": {...}}}`; importing a package restores all versions and opens the latest.
+- **Agent kinds and external models**: an agent is a *Model prompt*, *SQL*, *Prolog* or *NER → Prolog* agent. Model prompt agents choose from the environment model list (⚙ icon, development mode), where each model is marked **internal** (Ollama LLM or transformers NER on this server) or **external** (an OpenAI-compatible provider: Groq, OpenRouter or Mistral). See [External models](#external-models).
+
 ## Features
 
 - 🔄 **Dynamic Agent Creation**: Add/remove agents on the fly
@@ -30,7 +42,7 @@ This system allows you to create and orchestrate multiple AI agents that communi
 - 📋 **Real-Time Logging**: Watch the message flow through the bus
 - ⚙️ **Customizable Prompts**: Each agent has its own prompt template
 - 🏷️ **Named Entity Recognition**: Dedicated NER agents with formatted output display
-- 💾 **Save/Load with Results**: Save configurations including execution results and logs
+- 💾 **Save/Load, Import/Export, Versions**: Local storage, files with optional results, and linked versions
 - 📊 **Subscribable Data Sources**: Data sources can subscribe to topics and update dynamically during execution
 
 ## How It Works
@@ -38,8 +50,9 @@ This system allows you to create and orchestrate multiple AI agents that communi
 ### 1. Agent Configuration
 Each agent has:
 - **Title**: A descriptive name
-- **Prompt**: Template for processing (can use `{schema}`, `{input}`, and `{question}` placeholders)
-- **Model**: Which LLM to use
+- **Kind**: Model prompt, SQL, Prolog or NER → Prolog
+- **Prompt**: Template for processing (can use `{{input}}`, `{{question}}` and data source labels such as `{{schema}}`)
+- **Model**: Which model to use (Model prompt agents), from the environment model list
 - **Subscribe Topic**: Which topic triggers this agent
 - **Publish Topic**: Where to publish results (use "FINAL" for end results)
 
@@ -95,7 +108,7 @@ Final result displayed to user
 
 ## Supported Models
 
-This deployment includes five specialized models:
+The original model set (internal models, listed in `default_models.json`) is:
 
 - **phi4-mini**: General-purpose model (3.8B parameters) - Great for text analysis, SQL generation, summarization, reasoning, and general tasks
 - **MedAIBase/MedGemma1.5:4b**: Medical/healthcare model (4B parameters) - Specialized for clinical reasoning, medical documentation, and healthcare-related tasks
@@ -103,12 +116,52 @@ This deployment includes five specialized models:
 - **samrawal/bert-base-uncased_clinical-ner**: Clinical NER model - Extracts medical entities (diseases, symptoms, medications) from clinical text
 - **OpenMed/OpenMed-NER-AnatomyDetect-BioPatient-108M**: Anatomy NER model (108M parameters) - Detects anatomical entities and patient-related information
 
-These models provide specialized capabilities for medical, coding, NER, and general-purpose tasks.
+These models provide specialized capabilities for medical, coding, NER, and general-purpose tasks. Each browser can edit its own copy of the list in the environment configuration screen (⚙, development mode) and add external models; *Reset to original set* brings this list back. SQL, Prolog and NER → Prolog are agent kinds, not models.
+
+## External models
+
+External models are called through `llm_gateway.py`, which follows the Mundorum platform's LLM gateway (used by VP Studio): one registry of OpenAI-compatible providers (Groq, OpenRouter, Mistral; adding one is one entry in `PROVIDERS`) and API keys read only on the server, never sent to the browser. Keys are looked up in this order:
+
+1. `<PROVIDER>_API_KEY_FILE`: an explicit path
+2. `secrets/<provider>_api_key` (or `$LLM_SECRETS_DIR/<provider>_api_key`; `/run/secrets` in Docker when present)
+3. `<PROVIDER>_API_KEY` environment variable: how HuggingFace Spaces exposes Space secrets
+
+See [`secrets/README.md`](secrets/README.md). To use one, open ⚙, *Add model*, set **Source** to *External*, choose the provider and type the provider's model ID (e.g. `llama-3.3-70b-versatile` for Groq). Optional settings: `LLM_TIMEOUT_SECONDS` (120), `LLM_MAX_TOKENS` (2048), `LLM_APP_URL` (OpenRouter attribution).
+
+Anyone who can open the app can spend the configured keys' credit, so configure keys only where you trust the users.
+
+## Configuration format (2.0)
+
+```json
+{
+  "systemVersion": "2.0",
+  "id": "3f9c…",              // unique per configuration version
+  "title": "Config 2026-12-08 14:30",
+  "description": "",
+  "version": "1.0",
+  "previousVersion": null,     // id of the version this one was made from
+  "nextVersion": null,         // id of the version made from this one
+  "createdAt": "…", "updatedAt": "…",
+  "stack": [
+    [ { "id": "a1b2c3d4e5f6", "type": "datasource", "kind": "passive", "label": "Schema", "content": "…", "description": "", "visible": true } ],
+    [ { "type": "agent", "kind": "model", "title": "SQL writer", "model": "phi4-mini", "prompt": "Schema: {{Schema}}\nQuestion: {{input}}", "subscribeTopic": "START", "publishTopic": "SQL", "…": "…" },
+      { "type": "view", "kind": "textual", "title": "SQL", "subscribeTopic": "SQL", "…": "…" } ]
+  ],
+  "results": { "executionLog": "…", "lastMessages": {} }   // only with results
+}
+```
+
+Each `stack` entry is a row of one or two blocks. External models are referenced as `provider:model` (e.g. `groq:llama-3.3-70b-versatile`). The full format is documented at the top of `static/js/configmodel.js`. Configs in the 1.x format (`agents` / `dataSources` / `views`) are still accepted by *Import Config* and by `?setup=<url>`.
+
+## URL parameters
+
+- `?mode=final`: start with development mode off (presentation mode)
+- `?setup=<url>`: load a configuration (2.0, 1.x or version package) from a URL
 
 ## Architecture
 
 ```
-Web UI (React) → FastAPI Server → Message Bus
+Web UI (Vue 3) → FastAPI Server → Message Bus
                                     ↓
                               Agent 1 (LLM)
                                     ↓
@@ -120,8 +173,8 @@ Web UI (React) → FastAPI Server → Message Bus
 ## Technical Stack
 
 - **Backend**: FastAPI with streaming responses
-- **Frontend**: React with Tailwind CSS
-- **LLM Runtime**: Ollama
+- **Frontend**: Vue 3 (no build step), Tabler icons, marked + DOMPurify, Mundorum design tokens (`static/tokens.css`)
+- **LLM Runtime**: Ollama (internal), OpenAI-compatible providers via `llm_gateway.py` (external)
 - **Orchestration**: Custom pub/sub message bus
 
 ## Educational Value

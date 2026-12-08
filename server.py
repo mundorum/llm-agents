@@ -2,9 +2,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from langchain_community.llms import Ollama
-from langchain_core.prompts import PromptTemplate
 from typing import List, Dict, Optional, AsyncGenerator
 import json
 import asyncio
@@ -14,6 +13,11 @@ import re
 import csv
 import io
 import threading
+
+import llm_gateway
+
+# System version (not the version of a user's configuration).
+SYSTEM_VERSION = "2.0"
 
 # Import transformers for NER
 try:
@@ -32,7 +36,7 @@ except Exception as e:
     print(f"Warning: PySwip not available or SWI-Prolog not installed. Prolog agent will not work. Error: {e}")
 
 
-app = FastAPI(title="Pub/Sub Multi-Agent System")
+app = FastAPI(title="Pub/Sub Multi-Agent System", version=SYSTEM_VERSION)
 
 db_ready = False
 con = None
@@ -64,11 +68,26 @@ class DataSource(BaseModel):
     next_topic: Optional[str] = None
     publish_topic: Optional[str] = None
 
+class ModelSpec(BaseModel):
+    """A model from the browser's environment model list."""
+    name: str
+    type: str = "llm"          # llm | ner
+    source: str = "internal"   # internal (Ollama / transformers) | external (llm_gateway)
+    provider: Optional[str] = None  # external only: a key of llm_gateway.PROVIDERS
+
 class Agent(BaseModel):
+    # "model_spec" would clash with pydantic's protected "model_" namespace.
+    model_config = ConfigDict(protected_namespaces=())
+
+    id: Optional[str] = None
     title: str
+    # model | sql | prolog | ner2prolog. Missing in 1.x requests, where the
+    # kind was encoded in `model` ("SQL", "PROLOG", "NER2PROLOG").
+    kind: Optional[str] = None
     prompt: Optional[str] = ""
-    model: str
-    subscribe_topic: str
+    model: str = ""
+    model_spec: Optional[ModelSpec] = None
+    subscribe_topic: str = ""
     publish_topic: Optional[str] = None
     facts_rules: Optional[str] = ""
     query: Optional[str] = ""
@@ -77,6 +96,14 @@ class ExecutionRequest(BaseModel):
     data_sources: List[DataSource]
     user_question: str = ""
     agents: List[Agent]
+
+class SingleAgentRequest(BaseModel):
+    """Run one agent alone: it fires once with `input`, its output reaches
+    views and passive data sources, but no other agent."""
+    agent: Agent
+    data_sources: List[DataSource] = []
+    input: str = ""
+    user_question: str = ""
 
 class Query(BaseModel):
     sql: str
@@ -184,29 +211,55 @@ def get_ner_pipeline(model_name: str):
         )
     return _ner_pipelines[model_name]
 
-# Check if model is NER model
-def is_ner_model(model_name: str) -> bool:
-    """Check if the model is an NER model"""
-    ner_models = [
-        "samrawal/bert-base-uncased_clinical-ner",
-        "OpenMed/OpenMed-NER-AnatomyDetect-BioPatient-108M"
-    ]
-    return model_name in ner_models
+# Legacy fallback: requests without a model_spec name the NER models directly.
+LEGACY_NER_MODELS = {
+    "samrawal/bert-base-uncased_clinical-ner",
+    "OpenMed/OpenMed-NER-AnatomyDetect-BioPatient-108M",
+}
 
-# Check if model is SQL agent
-def is_sql_agent(model_name: str) -> bool:
-    """Check if the model is SQL agent"""
-    return model_name.upper() == "SQL"
+AGENT_KINDS = {"model", "sql", "prolog", "ner2prolog"}
+LEGACY_KIND_MODELS = {"SQL": "sql", "PROLOG": "prolog", "NER2PROLOG": "ner2prolog"}
 
-# Check if model is Prolog agent
-def is_prolog_agent(model_name: str) -> bool:
-    """Check if the model is Prolog agent"""
-    return model_name.upper() == "PROLOG"
+def agent_kind(agent: Agent) -> str:
+    """model | sql | prolog | ner2prolog"""
+    if agent.kind:
+        kind = agent.kind.lower().strip()
+        if kind in AGENT_KINDS:
+            return kind
+    return LEGACY_KIND_MODELS.get((agent.model or "").upper().strip(), "model")
 
-# Check if model is NER-to-Prolog converter agent
-def is_ner_to_prolog_agent(model_name: str) -> bool:
-    """Check if the model is NER-to-Prolog converter agent"""
-    return model_name.upper() == "NER2PROLOG"
+def resolve_model_spec(agent: Agent) -> ModelSpec:
+    if agent.model_spec:
+        return agent.model_spec
+    name = agent.model or ""
+    return ModelSpec(name=name, type="ner" if name in LEGACY_NER_MODELS else "llm")
+
+def is_sql_agent(agent: Agent) -> bool:
+    return agent_kind(agent) == "sql"
+
+def is_prolog_agent(agent: Agent) -> bool:
+    return agent_kind(agent) == "prolog"
+
+def is_ner_to_prolog_agent(agent: Agent) -> bool:
+    return agent_kind(agent) == "ner2prolog"
+
+# Prompt injection: {{name}} (case insensitive, inner spaces allowed) is
+# replaced by the value of `input`, `question` or a data source label.
+# Unknown names are left untouched. Replacement is a single pass, so injected
+# content is never itself expanded.
+PLACEHOLDER_RE = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
+
+def template_values(input_content: str, user_question: str, data_sources: List[DataSource]) -> Dict[str, str]:
+    values = {ds.label.strip().lower(): ds.content for ds in data_sources if ds.label and ds.label.strip()}
+    values["input"] = input_content
+    values["question"] = user_question
+    return values
+
+def render_template(text: Optional[str], values: Dict[str, str]) -> str:
+    def substitute(match: re.Match) -> str:
+        key = match.group(1).strip().lower()
+        return values[key] if key in values else match.group(0)
+    return PLACEHOLDER_RE.sub(substitute, text or "")
 
 
 # Format NER output for display
@@ -386,27 +439,12 @@ def convert_ner_to_prolog(ner_json: str) -> tuple[str, int]:
 # Execute agent
 async def execute_agent(agent: Agent, input_content: str, data_sources: List[DataSource], user_question: str) -> tuple[str, Optional[List[Dict]], Optional[str]]:
     """Execute a single agent with the given input. Returns (result, entities, analyzed_text) where entities is for NER models."""
-    
-    # Case-insensitive replacement helper
-    def replace_case_insensitive(text: str, placeholder: str, value: str) -> str:
-        """Replace placeholder in text, case insensitive"""
-        pattern = re.compile(re.escape(placeholder), re.IGNORECASE)
-        return pattern.sub(value, text)
-    
-    # Start with the agent's prompt template
-    prompt_text = agent.prompt if agent.prompt else ""
-    
-    # Replace standard placeholders (case insensitive)
-    prompt_text = replace_case_insensitive(prompt_text, "{input}", input_content)
-    prompt_text = replace_case_insensitive(prompt_text, "{question}", user_question)
-    
-    # Replace data source placeholders (case insensitive)
-    for ds in data_sources:
-        placeholder = "{" + ds.label + "}"
-        prompt_text = replace_case_insensitive(prompt_text, placeholder, ds.content)
-    
+
+    values = template_values(input_content, user_question, data_sources)
+    prompt_text = render_template(agent.prompt, values)
+
     # Check agent type
-    if is_sql_agent(agent.model):
+    if is_sql_agent(agent):
         # SQL agent: rendered prompt IS the SQL query
         sql_query = prompt_text.strip()
         
@@ -420,7 +458,7 @@ async def execute_agent(agent: Agent, input_content: str, data_sources: List[Dat
         # Return JSON result, query result dict, and the SQL that was executed
         return json_result, None, sql_query
         
-    elif is_prolog_agent(agent.model):
+    elif is_prolog_agent(agent):
         facts_rules_text = agent.facts_rules if agent.facts_rules else ""
         query_text = agent.query if agent.query else ""
 
@@ -445,21 +483,11 @@ async def execute_agent(agent: Agent, input_content: str, data_sources: List[Dat
             facts_rules_text = "\n".join(facts_rules_lines)
             query_text = parsed_query
         else:
-            # Track whether {input} is explicitly embedded so we don't also append
-            has_input_placeholder = bool(re.search(r'\{input\}', facts_rules_text, re.IGNORECASE))
+            # Track whether {{input}} is explicitly embedded so we don't also append
+            has_input_placeholder = bool(re.search(r'\{\{\s*input\s*\}\}', facts_rules_text, re.IGNORECASE))
 
-            # Replace standard placeholders (case insensitive)
-            facts_rules_text = replace_case_insensitive(facts_rules_text, "{input}", input_content)
-            facts_rules_text = replace_case_insensitive(facts_rules_text, "{question}", user_question)
-
-            query_text = replace_case_insensitive(query_text, "{input}", input_content)
-            query_text = replace_case_insensitive(query_text, "{question}", user_question)
-
-            # Replace data source placeholders (case insensitive)
-            for ds in data_sources:
-                placeholder = "{" + ds.label + "}"
-                facts_rules_text = replace_case_insensitive(facts_rules_text, placeholder, ds.content)
-                query_text = replace_case_insensitive(query_text, placeholder, ds.content)
+            facts_rules_text = render_template(facts_rules_text, values)
+            query_text = render_template(query_text, values)
 
             # Append subscribed content below existing facts/rules for inference
             if input_content.strip() and not has_input_placeholder:
@@ -471,41 +499,129 @@ async def execute_agent(agent: Agent, input_content: str, data_sources: List[Dat
         combined_code = f"% Facts & Rules:\n{facts_rules_text}\n\n% Query:\n?- {query_text}."
         return json_result, None, combined_code
         
-    elif is_ner_model(agent.model):
+    elif is_ner_to_prolog_agent(agent):
+        # Input is NER JSON; if the rendered prompt is empty, fall back to raw input
+        ner_json = prompt_text.strip() if prompt_text.strip() else input_content
+        prolog_facts, _ = convert_ner_to_prolog(ner_json)
+        return prolog_facts, None, prolog_facts
 
+    # Model agent: the rendered prompt goes to an internal or external model
+    spec = resolve_model_spec(agent)
+    if not spec.name:
+        raise ValueError("no model selected")
+
+    if spec.source == "external":
+        if spec.type != "llm":
+            raise ValueError(f"external {spec.type.upper()} models are not supported")
+        result = await llm_gateway.chat(
+            spec.provider or "",
+            spec.name,
+            [{"role": "user", "content": prompt_text}],
+            temperature=0.1,
+        )
+        return result, None, None
+
+    if spec.type == "ner":
         # For NER models, the rendered prompt IS the text to analyze
         text_to_analyze = prompt_text
-        
+
         # If prompt is empty, use input content directly
         if not text_to_analyze.strip():
             text_to_analyze = input_content
-        
+
         # Process with NER pipeline
-        json_result, entities = process_ner(text_to_analyze, agent.model)
-        
+        json_result, entities = process_ner(text_to_analyze, spec.name)
+
         # Package both the text and entities into a single JSON response
         packaged_result = {
             "text": text_to_analyze,
             "entities": entities
         }
         packaged_json = json.dumps(packaged_result, indent=2)
-        
+
         return packaged_json, entities, text_to_analyze
 
-    elif is_ner_to_prolog_agent(agent.model):
-        # Input is NER JSON; if the rendered prompt is empty, fall back to raw input
-        ner_json = prompt_text.strip() if prompt_text.strip() else input_content
-        prolog_facts, _ = convert_ner_to_prolog(ner_json)
-        return prolog_facts, None, prolog_facts
+    # Internal LLM (Ollama); run off the event loop so events keep streaming
+    llm = get_llm(spec.name)
+    result = await asyncio.to_thread(llm.invoke, prompt_text)
 
+    return (result if isinstance(result, str) else str(result)), None, None
+
+def update_passive_datasource(datasource: DataSource, topic: str, message_content: str) -> str:
+    """Apply a bus message to a passive data source; returns the event to stream."""
+    datasource_message = message_content
+    if datasource.split_last_line:
+        datasource_message = message_content.splitlines()[-1] if message_content.splitlines() else ""
+
+    if datasource.append_content and datasource.content:
+        separator = "" if datasource.content.endswith("\n") else "\n"
+        datasource.content = f"{datasource.content}{separator}{datasource_message}"
     else:
-        # Regular LLM processing
-        llm = get_llm(agent.model)
-        
-        # Invoke LLM with the rendered prompt
-        result = llm.invoke(prompt_text)
-        
-        return (result if isinstance(result, str) else str(result)), None, None
+        datasource.content = datasource_message
+    return create_event("datasource_updated",
+                        datasource=datasource.label,
+                        topic=topic,
+                        content=datasource.content,
+                        appended=datasource.append_content,
+                        split_last_line=datasource.split_last_line)
+
+async def run_agent(agent: Agent, topic: str, message_content: str, data_sources: List[DataSource],
+                    user_question: str, bus: "MessageBus") -> AsyncGenerator[str, None]:
+    """Trigger one agent with a message and publish its result on the bus.
+
+    Shared by the full pipeline and the single-agent run. Every agent event
+    carries agent_id so the browser can show the agent's status."""
+    aid = agent.id
+    yield create_event("agent_triggered", agent=agent.title, agent_id=aid, topic=topic)
+    yield create_event("agent_processing", agent=agent.title, agent_id=aid)
+    yield create_event("agent_input", agent_id=aid, content=message_content)
+
+    try:
+        initializing_database = is_sql_agent(agent) and not db_ready
+        if initializing_database:
+            yield create_event("database_initializing")
+
+        result, entities, analyzed_text = await execute_agent(agent, message_content, data_sources, user_question)
+
+        if initializing_database and db_ready:
+            yield create_event("database_ready")
+
+        yield create_event("agent_output", agent_id=aid, content=result)
+
+        # Special handling for SQL agents
+        if is_sql_agent(agent) and analyzed_text:
+            # analyzed_text contains the SQL query that was executed
+            result_dict = json.loads(result) if not result.startswith("{\"error\"") else {"error": "Query failed"}
+            if "row_count" in result_dict:
+                yield create_event("sql_result",
+                                   sql=analyzed_text,
+                                   rows=result_dict["row_count"])
+
+        # Special handling for Prolog agents
+        if is_prolog_agent(agent) and analyzed_text:
+            # analyzed_text contains the Prolog code that was executed
+            result_dict = json.loads(result) if not result.startswith("{\"error\"") else {"error": "Query failed"}
+            if "solution_count" in result_dict:
+                yield create_event("prolog_result",
+                                   code=analyzed_text,
+                                   solutions=result_dict["solution_count"])
+
+        # Special handling for NER-to-Prolog agents
+        if is_ner_to_prolog_agent(agent) and result:
+            fact_count = len([l for l in result.strip().splitlines() if l.strip()])
+            yield create_event("ner_to_prolog_result",
+                               facts=result,
+                               fact_count=fact_count)
+
+        # Publish result to agent's publish topic (if specified)
+        if agent.publish_topic:
+            bus.publish(agent.publish_topic, result)
+            yield create_event("message_published", topic=agent.publish_topic, content=result)
+
+        yield create_event("agent_completed", agent=agent.title, agent_id=aid)
+
+    except Exception as e:
+        yield create_event("error", agent_id=aid, message=f"Agent {agent.title} failed: {str(e)}")
 
 # Main execution pipeline
 async def execute_pipeline(request: ExecutionRequest) -> AsyncGenerator[str, None]:
@@ -513,18 +629,18 @@ async def execute_pipeline(request: ExecutionRequest) -> AsyncGenerator[str, Non
         bus = MessageBus()
         datasource_states = {}
         has_active_datasource = any(is_active_datasource(ds) for ds in request.data_sources)
-        
+
         yield create_event("bus_init")
-        
+
         # Reset and configure subscriptions
         bus.reset()
-        
+
         # Subscribe all agents to their topics
         for agent in request.agents:
             if agent.subscribe_topic:
                 bus.subscribe(agent.subscribe_topic, agent)
-                yield create_event("agent_subscribed", agent=agent.title, topic=agent.subscribe_topic)
-        
+                yield create_event("agent_subscribed", agent=agent.title, agent_id=agent.id, topic=agent.subscribe_topic)
+
         # Subscribe data sources to their topics
         for datasource in request.data_sources:
             if is_active_datasource(datasource):
@@ -541,19 +657,19 @@ async def execute_pipeline(request: ExecutionRequest) -> AsyncGenerator[str, Non
             elif datasource.subscribe_topic:
                 bus.subscribe_datasource(datasource.subscribe_topic, datasource)
                 yield create_event("datasource_subscribed", datasource=datasource.label, topic=datasource.subscribe_topic)
-        
+
         # Publish START message
         start_message = request.user_question if request.user_question else "System initialized"
         bus.publish("START", start_message)
         yield create_event("message_published", topic="START", content=start_message)
-        
+
         # Process messages in the bus. A queue allows active data sources to react
         # to repeated FIRST/NEXT messages on the same topic.
         max_events = 200  # Prevent infinite loops
         processed_events = 0
         queue_index = 0
         processed_topics = set()
-        
+
         while processed_events < max_events:
             if queue_index >= len(bus.message_queue):
                 break
@@ -605,8 +721,8 @@ async def execute_pipeline(request: ExecutionRequest) -> AsyncGenerator[str, Non
                     elif next_topic and normalized_topic == next_topic:
                         if state["cursor"] < 0:
                             yield create_event("datasource_exhausted",
-                                             datasource=datasource.label,
-                                             topic=topic)
+                                               datasource=datasource.label,
+                                               topic=topic)
                             continue
                         state["cursor"] += 1
                     else:
@@ -614,108 +730,82 @@ async def execute_pipeline(request: ExecutionRequest) -> AsyncGenerator[str, Non
 
                     if state["cursor"] < 0 or state["cursor"] >= len(state["rows"]):
                         yield create_event("datasource_exhausted",
-                                         datasource=datasource.label,
-                                         topic=topic)
+                                           datasource=datasource.label,
+                                           topic=topic)
                         continue
 
                     row_content = format_csv_row(state["rows"][state["cursor"]])
                     datasource.content = row_content
                     yield create_event("datasource_dispatched",
-                                     datasource=datasource.label,
-                                     source_topic=topic,
-                                     publish_topic=datasource.publish_topic,
-                                     row=state["cursor"] + 1,
-                                     content=row_content)
+                                       datasource=datasource.label,
+                                       source_topic=topic,
+                                       publish_topic=datasource.publish_topic,
+                                       row=state["cursor"] + 1,
+                                       content=row_content)
                     bus.publish(datasource.publish_topic, row_content)
                     yield create_event("message_published", topic=datasource.publish_topic, content=row_content)
                 else:
-                    datasource_message = message_content
-                    if datasource.split_last_line:
-                        datasource_message = message_content.splitlines()[-1] if message_content.splitlines() else ""
-
-                    if datasource.append_content and datasource.content:
-                        separator = "" if datasource.content.endswith("\n") else "\n"
-                        datasource.content = f"{datasource.content}{separator}{datasource_message}"
-                    elif datasource.append_content:
-                        datasource.content = datasource_message
-                    else:
-                        datasource.content = datasource_message
-                    yield create_event("datasource_updated",
-                                     datasource=datasource.label,
-                                     topic=topic,
-                                     content=datasource.content,
-                                     appended=datasource.append_content,
-                                     split_last_line=datasource.split_last_line)
+                    yield update_passive_datasource(datasource, topic, message_content)
 
             # Process agents that subscribe to this topic
             for agent in subscribers:
-                yield create_event("agent_triggered", agent=agent.title, topic=topic)
-                yield create_event("agent_processing", agent=agent.title)
-                yield create_event("agent_input", content=message_content)
-
-                # Execute agent
-                try:
-                    initializing_database = is_sql_agent(agent.model) and not db_ready
-                    if initializing_database:
-                        yield create_event("database_initializing")
-
-                    result, entities, analyzed_text = await execute_agent(agent, message_content, request.data_sources, request.user_question)
-
-                    if initializing_database and db_ready:
-                        yield create_event("database_ready")
-
-                    yield create_event("agent_output", content=result)
-
-                    # Special handling for SQL agents
-                    if is_sql_agent(agent.model) and analyzed_text:
-                        # analyzed_text contains the SQL query that was executed
-                        result_dict = json.loads(result) if not result.startswith("{\"error\"") else {"error": "Query failed"}
-                        if "row_count" in result_dict:
-                            yield create_event("sql_result",
-                                             sql=analyzed_text,
-                                             rows=result_dict["row_count"])
-
-                    # Special handling for Prolog agents
-                    if is_prolog_agent(agent.model) and analyzed_text:
-                        # analyzed_text contains the Prolog code that was executed
-                        result_dict = json.loads(result) if not result.startswith("{\"error\"") else {"error": "Query failed"}
-                        if "solution_count" in result_dict:
-                            yield create_event("prolog_result",
-                                             code=analyzed_text,
-                                             solutions=result_dict["solution_count"])
-
-                    # Special handling for NER-to-Prolog agents
-                    if is_ner_to_prolog_agent(agent.model) and result:
-                        fact_count = len([l for l in result.strip().splitlines() if l.strip()])
-                        yield create_event("ner_to_prolog_result",
-                                         facts=result,
-                                         fact_count=fact_count)
-
-
-                    # Publish result to agent's publish topic (if specified)
-                    if agent.publish_topic:
-                        bus.publish(agent.publish_topic, result)
-                        yield create_event("message_published", topic=agent.publish_topic, content=result)
-
-                    yield create_event("agent_completed", agent=agent.title)
-
-                except Exception as e:
-                    yield create_event("error", message=f"Agent {agent.title} failed: {str(e)}")
+                async for agent_event in run_agent(agent, topic, message_content, request.data_sources,
+                                                   request.user_question, bus):
+                    yield agent_event
 
             if not has_active_datasource:
                 processed_topics.add(topic)
 
         if processed_events >= max_events and queue_index < len(bus.message_queue):
             yield create_event("error", message=f"Execution stopped after {max_events} bus events to prevent an infinite loop")
-        
+
         yield create_event("execution_complete")
-        
+
     except Exception as e:
         yield create_event("error", message=str(e))
 
+async def execute_single_agent(request: SingleAgentRequest) -> AsyncGenerator[str, None]:
+    """Run one agent alone with the given input.
+
+    Its result is published (so views subscribed to the publish topic show it)
+    and passive data sources subscribed to that topic are updated, but no
+    other agent and no active data source reacts."""
+    try:
+        bus = MessageBus()
+        agent = request.agent
+        yield create_event("bus_init", single_agent=agent.title, agent_id=agent.id)
+
+        topic = agent.subscribe_topic or "(direct)"
+        async for agent_event in run_agent(agent, topic, request.input, request.data_sources,
+                                           request.user_question, bus):
+            yield agent_event
+
+        for published in bus.message_queue:
+            for datasource in request.data_sources:
+                if (not is_active_datasource(datasource) and datasource.subscribe_topic
+                        and bus._normalize_topic(datasource.subscribe_topic) == published["topic"]):
+                    yield update_passive_datasource(datasource, published["topic"], published["content"])
+
+        yield create_event("execution_complete", single_agent=agent.title, agent_id=agent.id)
+
+    except Exception as e:
+        yield create_event("error", message=str(e))
+
+# Environment: the original model set (the browser keeps its own editable
+# copy) and which external providers have an API key on this server.
+DEFAULT_MODELS_FILE = Path(os.environ.get("DEFAULT_MODELS_FILE", Path(__file__).parent / "default_models.json"))
+
+def load_default_models() -> List[Dict]:
+    try:
+        with open(DEFAULT_MODELS_FILE, encoding="utf-8") as f:
+            return json.load(f).get("models", [])
+    except (OSError, ValueError) as e:
+        print(f"Warning: could not read {DEFAULT_MODELS_FILE}: {e}")
+        return []
+
 @app.on_event("startup")
 def startup_event():
-    print("Server ready. Database will initialize on first SQL agent execution.")
+    print(f"Pub/Sub Multi-Agent System {SYSTEM_VERSION} ready. Database will initialize on first SQL agent execution.")
 
 @app.get("/")
 async def root():
@@ -725,6 +815,15 @@ async def root():
         return FileResponse(index_file)
     return {"message": "Place index.html in the static/ directory"}
 
+@app.get("/environment")
+def environment():
+    """System version, default model list and external provider status (never keys)."""
+    return {
+        "systemVersion": SYSTEM_VERSION,
+        "defaultModels": load_default_models(),
+        "providers": llm_gateway.configured_providers(),
+    }
+
 @app.post("/execute")
 async def execute(request: ExecutionRequest):
     """Execute the pub/sub agent system with streaming logs"""
@@ -733,10 +832,18 @@ async def execute(request: ExecutionRequest):
         media_type="text/event-stream"
     )
 
+@app.post("/execute/agent")
+async def execute_agent_alone(request: SingleAgentRequest):
+    """Execute a single agent alone with streaming logs"""
+    return StreamingResponse(
+        execute_single_agent(request),
+        media_type="text/event-stream"
+    )
+
 @app.get("/health")
 async def health():
     """Health check endpoint"""
-    return {"status": "ok"}
+    return {"status": "ok", "version": SYSTEM_VERSION}
 
 @app.get("/status")
 def status():

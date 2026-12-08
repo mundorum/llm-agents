@@ -1,5 +1,7 @@
 # Configuration Save/Load Guide
 
+> **Version 2.0 note:** this guide describes the 1.x file format (`agents` / `dataSources` / `views`). Version 2.0 saves configurations in a single block `stack`, with an ID, a version label and version links. See the *Configuration format (2.0)* section of the README. 1.x files are still imported (and converted).
+
 ## Overview
 
 The Pub/Sub Multi-Agent System now supports saving and loading complete configurations, allowing you to:
@@ -75,7 +77,7 @@ The configuration file includes:
   "agents": [
     {
       "title": "SQL Generator",
-      "prompt": "Generate SQL for: {question}\nSchema: {schema}",
+      "prompt": "Generate SQL for: {{question}}\nSchema: {{schema}}",
       "model": "phi4-mini",
       "subscribeTopic": "START",
       "publishTopic": "SQL_GENERATED",

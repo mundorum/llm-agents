@@ -28,9 +28,9 @@ All placeholder and topic matching is now case insensitive:
 #### Placeholders in Prompts
 ```python
 # All these work the same:
-{question} = {QUESTION} = {Question} = {QuEsTiOn}
-{input} = {INPUT} = {Input} = {InPuT}
-{Schema} = {schema} = {SCHEMA} = {ScHeMa}
+{{question}} = {{QUESTION}} = {{Question}} = {{QuEsTiOn}}
+{{input}} = {{INPUT}} = {{Input}} = {{InPuT}}
+{{Schema}} = {{schema}} = {{SCHEMA}} = {{ScHeMa}}
 ```
 
 #### Topic Subscriptions
@@ -208,7 +208,7 @@ Added complete configuration persistence:
 ## Testing Checklist
 
 - [ ] Create data source with label "Schema"
-- [ ] Use {schema}, {SCHEMA}, {Schema} in prompts - all should work
+- [ ] Use {{schema}}, {{SCHEMA}}, {{Schema}} in prompts - all should work
 - [ ] Subscribe to "START" and publish to "analyzed"
 - [ ] Subscribe to "ANALYZED" - should receive message
 - [ ] Save configuration with 2 data sources and 3 agents

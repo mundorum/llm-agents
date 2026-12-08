@@ -59,9 +59,9 @@ Agent 3:
 ### Placeholders Are Case Insensitive
 
 ```
-Prompt 1: "Question: {QUESTION}"
-Prompt 2: "Question: {question}"
-Prompt 3: "Question: {QuEsTiOn}"
+Prompt 1: "Question: {{QUESTION}}"
+Prompt 2: "Question: {{question}}"
+Prompt 3: "Question: {{QuEsTiOn}}"
 
 All three get the same user question!
 ```
@@ -72,10 +72,10 @@ All three get the same user question!
 Data Source Label: "MyData"
 
 These all work:
-- {MyData}
-- {mydata}
-- {MYDATA}
-- {myData}
+- {{MyData}}
+- {{mydata}}
+- {{MYDATA}}
+- {{myData}}
 ```# Quick Start Guide - Enhanced Pub/Sub System
 
 ## New Features Overview
@@ -87,11 +87,11 @@ These all work:
   - **Label**: Reference name (e.g., "Schema", "Context", "Rules")
   - **Content**: Manual text input
   - **File Upload**: Optional .txt or .csv file upload
-- Use data source in prompts: `{Label}` **case insensitive** (e.g., `{schema}`, `{SCHEMA}`, `{Schema}` all work)
+- Use data source in prompts: `{{Label}}` **case insensitive** (e.g., `{{schema}}`, `{{SCHEMA}}`, `{{Schema}}` all work)
 
 ### 2. Case Insensitive References
-- **Placeholders**: `{question}`, `{QUESTION}`, `{Question}` all work
-- **Data sources**: `{schema}`, `{Schema}`, `{SCHEMA}` all match the same source  
+- **Placeholders**: `{{question}}`, `{{QUESTION}}`, `{{Question}}` all work
+- **Data sources**: `{{schema}}`, `{{Schema}}`, `{{SCHEMA}}` all match the same source  
 - **Topics**: Subscribing to "start", "START", "Start" all match the same topic
 - **Benefit**: No more errors from capitalization mismatches!
 
@@ -153,14 +153,14 @@ What are the top 10 customers by total order value?
 - Title: `SQL Generator`
 - Prompt:
 ```
-User wants to know: {QUESTION}
+User wants to know: {{QUESTION}}
 
 Database schema:
-{schema}
+{{schema}}
 
 Generate a SQL query to answer this question.
 ```
-Note: Used `{QUESTION}` and `{schema}` in different cases - both work!
+Note: Used `{{QUESTION}}` and `{{schema}}` in different cases - both work!
 - Model: `phi4-mini`
 - Subscribe: `START`
 - Publish: `SQL_QUERY` *(optional - leave empty if not needed)*
@@ -171,9 +171,9 @@ Note: Used `{QUESTION}` and `{schema}` in different cases - both work!
 - Prompt:
 ```
 Explain this SQL query in simple terms:
-{input}
+{{input}}
 
-Original question: {question}
+Original question: {{question}}
 ```
 - Model: `phi4-mini`
 - Subscribe: `SQL_QUERY`
@@ -223,13 +223,13 @@ Current medications: Metformin, Lisinopril
 **Agent Prompt (using MedGemma):**
 ```
 Patient history:
-{History}
+{{History}}
 
 Current symptoms:
-{Symptoms}
+{{Symptoms}}
 
 Clinical guidelines:
-{Guidelines}
+{{Guidelines}}
 
 Based on all available information, provide preliminary assessment.
 ```
@@ -250,9 +250,9 @@ Based on all available information, provide preliminary assessment.
 ```
 Compare these three quarterly reports:
 
-Q1: {Report1}
-Q2: {Report2}  
-Q3: {Report3}
+Q1: {{Report1}}
+Q2: {{Report2}}  
+Q3: {{Report3}}
 
 Identify trends and key changes across quarters.
 ```
@@ -267,7 +267,7 @@ Identify trends and key changes across quarters.
 **Agent 1: Bug Detector**
 ```
 Analyze this code for bugs and issues:
-{CodeFile}
+{{CodeFile}}
 
 List all bugs found.
 ```
@@ -276,10 +276,10 @@ List all bugs found.
 **Agent 2: Code Fixer**
 ```
 Fix these bugs:
-{input}
+{{input}}
 
 Original code:
-{CodeFile}
+{{CodeFile}}
 
 Provide corrected code.
 ```
@@ -359,20 +359,20 @@ Publish: (empty)
 
 | Placeholder | Contains | Case Sensitive? | When to Use |
 |------------|----------|-----------------|-------------|
-| `{question}` | User's input question | **NO** - `{QUESTION}`, `{Question}` work too | First agent, or any agent needing original question |
-| `{input}` | Message from subscribed topic | **NO** - `{INPUT}`, `{Input}` work too | Middle/end agents in chain |
-| `{YourLabel}` | Content from data source | **NO** - `{yourlabel}`, `{YOURLABEL}` work too | Any agent needing that data |
+| `{{question}}` | User's input question | **NO** - `{{QUESTION}}`, `{{Question}}` work too | First agent, or any agent needing original question |
+| `{{input}}` | Message from subscribed topic | **NO** - `{{INPUT}}`, `{{Input}}` work too | Middle/end agents in chain |
+| `{{YourLabel}}` | Content from data source | **NO** - `{{yourlabel}}`, `{{YOURLABEL}}` work too | Any agent needing that data |
 
 ### Example Using Mixed Cases:
 ```
-User asked: {QUESTION}
+User asked: {{QUESTION}}
 
-Previous analysis: {Input}
+Previous analysis: {{Input}}
 
 Reference data:
-{schema}
-{RULES}
-{context}
+{{schema}}
+{{RULES}}
+{{context}}
 
 Generate final response considering all information above.
 ```
@@ -407,13 +407,13 @@ All placeholders work regardless of capitalization!
 ### Workflow 1: SQL Generation from Question + Schema
 
 **Data Sources:**
-- Schema: `{Schema}`
+- Schema: `{{Schema}}`
 
 **User Question:** "Find top customers"
 
 **Agents:**
 1. Analyzer → Publish: ANALYZED
-2. SQL Generator (uses {Schema}, {input}) → Show ☑
+2. SQL Generator (uses {{Schema}}, {{input}}) → Show ☑
 
 ### Workflow 2: Medical Diagnosis with Multiple Data
 
@@ -425,8 +425,8 @@ All placeholders work regardless of capitalization!
 **User Question:** "Preliminary assessment?"
 
 **Agents:**
-1. Symptom Extractor (uses {Symptoms}) → Publish: EXTRACTED
-2. Analyzer (uses {input}, {History}, {Guidelines}) → Show ☑
+1. Symptom Extractor (uses {{Symptoms}}) → Publish: EXTRACTED
+2. Analyzer (uses {{input}}, {{History}}, {{Guidelines}}) → Show ☑
 
 ### Workflow 3: Multi-Document Synthesis
 
@@ -434,8 +434,8 @@ All placeholders work regardless of capitalization!
 - Doc1, Doc2, Doc3: Upload files
 
 **Agents:**
-1. Extractor (uses {Doc1}, {Doc2}, {Doc3}) → Publish: EXTRACTED, Show ☑
-2. Synthesizer (uses {input}) → Show ☑
+1. Extractor (uses {{Doc1}}, {{Doc2}}, {{Doc3}}) → Publish: EXTRACTED, Show ☑
+2. Synthesizer (uses {{input}}) → Show ☑
 
 Both extraction and synthesis appear in Final Result!
 
@@ -443,8 +443,8 @@ Both extraction and synthesis appear in Final Result!
 
 **Q: Data source not replaced in prompt**
 - Check label exists in data sources
-- Case doesn't matter: `{Schema}`, `{schema}`, `{SCHEMA}` all work
-- Use curly braces: `{Label}` not just `Label`
+- Case doesn't matter: `{{Schema}}`, `{{schema}}`, `{{SCHEMA}}` all work
+- Use curly braces: `{{Label}}` not just `Label`
 
 **Q: Topics not matching**
 - Topics are case insensitive now!

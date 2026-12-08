@@ -63,12 +63,12 @@ Initial Content: "Raw data to process"
 Subscribe Topic: REFINED
 
 Agent 1:
-- Prompt: Process this: {WorkingData}
+- Prompt: Process this: {{WorkingData}}
 - Subscribe: START
 - Publish: REFINED
 
 Agent 2:
-- Prompt: Further refine: {WorkingData}
+- Prompt: Further refine: {{WorkingData}}
 - Subscribe: REFINED
 - Publish: REFINED
 ```
@@ -94,15 +94,15 @@ Initial Content: ""
 Subscribe Topic: RESULT
 
 Agent 1:
-- Prompt: Analyze aspect A: {Input}
+- Prompt: Analyze aspect A: {{Input}}
 - Publish: RESULT
 
 Agent 2:
-- Prompt: Analyze aspect B: {Input}
+- Prompt: Analyze aspect B: {{Input}}
 - Publish: RESULT
 
 Agent 3:
-- Prompt: Analyze aspect C: {Input}
+- Prompt: Analyze aspect C: {{Input}}
 - Publish: RESULT
 ```
 
@@ -127,14 +127,14 @@ Initial Content: '{"status": "initial", "step": 0}'
 Subscribe Topic: STATE_UPDATE
 
 Agent 1:
-- Prompt: Update state: {SystemState}
-         Process: {Input}
+- Prompt: Update state: {{SystemState}}
+         Process: {{Input}}
          Return updated JSON state
 - Subscribe: START
 - Publish: STATE_UPDATE
 
 Agent 2:
-- Prompt: Current state: {SystemState}
+- Prompt: Current state: {{SystemState}}
          Next action based on state
 - Subscribe: STATE_UPDATE
 - Publish: STATE_UPDATE
@@ -159,8 +159,8 @@ Initial Content: "Start here"
 Subscribe Topic: OUTPUT
 
 Agent: Processor
-- Prompt: Previous context: {Context}
-         New input: {input}
+- Prompt: Previous context: {{Context}}
+         New input: {{input}}
          Generate next response
 - Subscribe: START (and OUTPUT for iterations)
 - Publish: OUTPUT
@@ -192,7 +192,7 @@ Agent 2:
 - Publish: RESULTS_B
 
 Agent 3:
-- Prompt: Combine {SourceA} and {SourceB}
+- Prompt: Combine {{SourceA}} and {{SourceB}}
 - Subscribe: RESULTS_B (waits for both to be ready)
 ```
 
@@ -234,7 +234,7 @@ Initial Content: "0"
 Subscribe Topic: INCREMENT
 
 Agent:
-- Prompt: Current value: {Counter}
+- Prompt: Current value: {{Counter}}
          Increment by 1
          Return new value
 - Publish: INCREMENT
@@ -279,12 +279,12 @@ When message published:
 **Agents**:
 ```
 1. Analyzer
-   Prompt: Analyze patient: {PatientData}
+   Prompt: Analyze patient: {{PatientData}}
    Subscribe: START
    Publish: ANALYSIS
 
 2. Reporter
-   Prompt: Create report from: {AnalysisResults}
+   Prompt: Create report from: {{AnalysisResults}}
    Subscribe: ANALYSIS
    Publish: REPORT
 ```
@@ -337,8 +337,8 @@ Each message replaces previous
 **Accumulate (requires agent logic)**:
 ```
 Agent:
-- Prompt: Previous: {Accumulated}
-         New: {input}
+- Prompt: Previous: {{Accumulated}}
+         New: {{input}}
          Combine and return both
 - Publish: UPDATE_ACCUMULATED
 ```
@@ -350,7 +350,7 @@ In complex pipelines, document which agents update which data sources:
 Pipeline Flow:
 Agent A → TOPIC_X → DataSource1
 Agent B → TOPIC_Y → DataSource2
-Agent C reads {DataSource1} and {DataSource2}
+Agent C reads {{DataSource1}} and {{DataSource2}}
 ```
 
 ### 5. Avoid Circular Dependencies
@@ -362,7 +362,7 @@ Data Source: State
 Subscribe: STATE
 
 Agent:
-- Prompt: {State}
+- Prompt: {{State}}
 - Subscribe: STATE
 - Publish: STATE
 → Infinite loop risk!
@@ -399,8 +399,8 @@ Agent B must subscribe to TOPIC (or later topic)
 **Solution**: If you need to accumulate, implement append logic:
 ```
 Agent:
-- Prompt: Existing: {DataSource}
-         New: {input}
+- Prompt: Existing: {{DataSource}}
+         New: {{input}}
          Append new to existing
 ```
 
@@ -415,7 +415,7 @@ Subscribe: STATE_CHANGE
 Agents represent state transitions:
 - StateA → processes → publishes STATE_CHANGE with "B"
 - StateB → processes → publishes STATE_CHANGE with "C"
-- Each agent checks {State} to see if it should act
+- Each agent checks {{State}} to see if it should act
 ```
 
 ### Pattern 2: Shared Memory
@@ -427,7 +427,7 @@ Data Source: SharedMemory
 Subscribe: MEMORY_UPDATE
 
 Agents:
-- All read {SharedMemory}
+- All read {{SharedMemory}}
 - All can publish to MEMORY_UPDATE
 - Creates shared workspace
 ```
@@ -444,8 +444,8 @@ Data Source: Checkpoint2
 Subscribe: STAGE2_DONE
 
 Later agents can reference any checkpoint:
-- Prompt: From stage 1: {Checkpoint1}
-         From stage 2: {Checkpoint2}
+- Prompt: From stage 1: {{Checkpoint1}}
+         From stage 2: {{Checkpoint2}}
 ```
 
 ## Limitations

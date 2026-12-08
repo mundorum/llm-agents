@@ -2,7 +2,7 @@
 
 **Note**: This deployment includes **phi4-mini** (general purpose), **MedAIBase/MedGemma1.5:4b** (medical/healthcare), and **deepseek-coder:1.3b** (coding) models.
 
-**Important**: Use `{question}` in prompts to access the user's question, `{schema}` for database schema, and `{input}` for messages from subscribed topics (all case insensitive).
+**Important**: Use `{{question}}` in prompts to access the user's question, `{{schema}}` for database schema, and `{{input}}` for messages from subscribed topics (all case insensitive).
 
 ## Example 1: Natural Language to SQL Pipeline (using phi4-mini)
 
@@ -11,9 +11,9 @@
 - **Prompt**: 
 ```
 Given this database schema:
-{schema}
+{{schema}}
 
-User question: {question}
+User question: {{question}}
 
 Analyze the question and identify:
 1. What tables are needed
@@ -31,12 +31,12 @@ Respond with a clear analysis.
 - **Prompt**:
 ```
 Based on this analysis:
-{input}
+{{input}}
 
 Database schema:
-{schema}
+{{schema}}
 
-Original question: {question}
+Original question: {{question}}
 
 Generate a SQL query that answers the user's question.
 Return ONLY the SQL query, no explanation.
@@ -50,10 +50,10 @@ Return ONLY the SQL query, no explanation.
 - **Prompt**:
 ```
 Check if this SQL query is valid and correct:
-{input}
+{{input}}
 
 Schema:
-{schema}
+{{schema}}
 
 If valid, return "VALID: " followed by the query.
 If invalid, return "INVALID: " followed by the corrected query.
@@ -72,7 +72,7 @@ If invalid, return "INVALID: " followed by the corrected query.
 - **Title**: Symptom Extractor
 - **Prompt**:
 ```
-Patient report: {question}
+Patient report: {{question}}
 
 Extract all symptoms mentioned in the patient report.
 List them clearly and concisely.
@@ -86,7 +86,7 @@ List them clearly and concisely.
 - **Prompt**:
 ```
 Based on these symptoms:
-{input}
+{{input}}
 
 Provide a preliminary medical assessment including:
 1. Possible conditions
@@ -124,7 +124,7 @@ def calculate_average(numbers):
 ```
 Review this code for bugs:
 
-{Code}
+{{Code}}
 
 Identify any bugs, edge cases, or potential issues.
 ```
@@ -137,10 +137,10 @@ Identify any bugs, edge cases, or potential issues.
 - **Prompt**:
 ```
 Based on these identified issues:
-{input}
+{{input}}
 
 Original code:
-{Code}
+{{Code}}
 
 Provide the corrected code with fixes for all issues.
 ```
@@ -156,7 +156,7 @@ Provide the corrected code with fixes for all issues.
 - **Title**: Abstract Analyzer
 - **Prompt**:
 ```
-Paper abstract: {input}
+Paper abstract: {{input}}
 
 Analyze the abstract and extract:
 1. Main research question
@@ -172,7 +172,7 @@ Analyze the abstract and extract:
 - **Prompt**:
 ```
 Based on this analysis:
-{input}
+{{input}}
 
 Evaluate the research methodology:
 1. Is it appropriate for the research question?
@@ -188,7 +188,7 @@ Evaluate the research methodology:
 - **Prompt**:
 ```
 Based on this methodology review:
-{input}
+{{input}}
 
 Generate a comprehensive summary of the paper suitable for a literature review.
 ```
@@ -204,7 +204,7 @@ Generate a comprehensive summary of the paper suitable for a literature review.
 - **Title**: Content Classifier
 - **Prompt**:
 ```
-Content: {input}
+Content: {{input}}
 
 Classify this content into one of these categories:
 - SAFE
@@ -221,7 +221,7 @@ Provide classification and brief reasoning.
 - **Title**: Detailed Reviewer
 - **Prompt**:
 ```
-Classification result: {input}
+Classification result: {{input}}
 
 If the content was marked as NEEDS_REVIEW, provide:
 1. Specific concerns
@@ -242,7 +242,7 @@ If not NEEDS_REVIEW, just respond "NO REVIEW NEEDED"
 - **Title**: Symptom Categorizer  
 - **Prompt**:
 ```
-Patient symptoms: {input}
+Patient symptoms: {{input}}
 
 Categorize these symptoms by body system:
 - Cardiovascular
@@ -262,7 +262,7 @@ List each symptom under its appropriate category.
 - **Prompt**:
 ```
 Categorized symptoms:
-{input}
+{{input}}
 
 Based on these symptoms, provide:
 1. Most likely differential diagnoses (top 3)
@@ -282,9 +282,9 @@ Note: This is for educational purposes only.
 1. **Clear Subscribe/Publish Topics**: Use descriptive names like "SQL_GENERATED" not just "STEP2"
 
 2. **Prompt Placeholders**: 
-   - Use `{question}` for the user's input question
-   - Use `{input}` for the message from the subscribed topic
-   - Use `{schema}` to access the database schema
+   - Use `{{question}}` for the user's input question
+   - Use `{{input}}` for the message from the subscribed topic
+   - Use `{{schema}}` to access the database schema
    - All three can be used together in any prompt
 
 3. **Model Selection**:

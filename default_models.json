@@ -1,0 +1,35 @@
+{
+  "_comment": "Original model set offered to agents. Each browser can edit its own copy in the environment configuration screen (development mode). 'internal' models run on this server (llm: Ollama, ner: transformers); 'external' models are called through llm_gateway.py and need a provider plus an API key in secrets/.",
+  "models": [
+    {
+      "name": "phi4-mini",
+      "type": "llm",
+      "source": "internal",
+      "description": "General-purpose model (3.8B): text analysis, SQL generation, summarization, reasoning"
+    },
+    {
+      "name": "MedAIBase/MedGemma1.5:4b",
+      "type": "llm",
+      "source": "internal",
+      "description": "Medical model (4B): clinical reasoning and medical documentation"
+    },
+    {
+      "name": "deepseek-coder:1.3b",
+      "type": "llm",
+      "source": "internal",
+      "description": "Code generation model (1.3B)"
+    },
+    {
+      "name": "samrawal/bert-base-uncased_clinical-ner",
+      "type": "ner",
+      "source": "internal",
+      "description": "Clinical NER: diseases, symptoms, medications"
+    },
+    {
+      "name": "OpenMed/OpenMed-NER-AnatomyDetect-BioPatient-108M",
+      "type": "ner",
+      "source": "internal",
+      "description": "Anatomy NER (108M): anatomical entities"
+    }
+  ]
+}

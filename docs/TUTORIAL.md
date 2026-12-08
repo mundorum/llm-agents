@@ -18,12 +18,12 @@ A liquor dealer, 47 years old, is seen December 15, 1904. His father died at 67 
 ```
 Given this clinical case of a person:
 ---
-{case}
+{{case}}
 ---
 
 Briefly answer the question:
 ---
-{question}
+{{question}}
 ---
 
 Answer:
@@ -38,7 +38,7 @@ Answer:
 - **Prompt**:
 ```
 Can you explain what is:
-{input}
+{{input}}
 
 Answer:
 ```

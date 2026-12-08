@@ -75,12 +75,12 @@ def get_ner_pipeline(model_name: str):
 **Step 1: Prompt Rendering** (Same for all agents):
 ```python
 # Agent prompt template
-prompt_template = "Patient: {PatientNote}\nHistory: {MedicalHistory}"
+prompt_template = "Patient: {{PatientNote}}\nHistory: {{MedicalHistory}}"
 
 # Replace placeholders
 rendered = prompt_template
-rendered = rendered.replace("{PatientNote}", "Has diabetes")
-rendered = rendered.replace("{MedicalHistory}", "Hypertension since 2020")
+rendered = rendered.replace("{{PatientNote}}", "Has diabetes")
+rendered = rendered.replace("{{MedicalHistory}}", "Hypertension since 2020")
 
 # Result
 rendered = "Patient: Has diabetes\nHistory: Hypertension since 2020"
@@ -118,7 +118,7 @@ entities = ner_pipeline(rendered_prompt)
 
 **LLM Agent**:
 ```
-Prompt: "Analyze this patient: {PatientNote}"
+Prompt: "Analyze this patient: {{PatientNote}}"
 Rendered: "Analyze this patient: Has diabetes mellitus"
 Action: Send to Ollama → Generate analysis
 Output: "The patient has type 2 diabetes..."
@@ -126,7 +126,7 @@ Output: "The patient has type 2 diabetes..."
 
 **NER Agent (with same prompt)**:
 ```
-Prompt: "Analyze this patient: {PatientNote}"
+Prompt: "Analyze this patient: {{PatientNote}}"
 Rendered: "Analyze this patient: Has diabetes mellitus"
 Action: Run NER on entire rendered text
 Output: 
@@ -135,8 +135,8 @@ Output:
 ```
 
 **Key Insight**: The prompt template becomes part of what NER analyzes. This allows for:
-1. Adding context: "Clinical Note: {text}"
-2. Combining sources: "{Symptoms} Previous: {History}"
+1. Adding context: "Clinical Note: {{text}}"
+2. Combining sources: "{{Symptoms}} Previous: {{History}}"
 3. Preserving structure: Labels and formatting are analyzed too
 
 ### Formatting for Display
@@ -385,7 +385,7 @@ Liver and spleen unremarkable.
 - Label: `PatientNote`
 - Content: "Patient has diabetes mellitus type 2"
 
-**Agent Prompt**: `{PatientNote}`
+**Agent Prompt**: `{{PatientNote}}`
 
 **Expected**: Entities extracted from data source content
 

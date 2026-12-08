@@ -47,3 +47,9 @@ Thumbs.db
 
 # Local Medical Database
 medical.db
+
+.claude
+
+# External model API keys (see secrets/README.md)
+secrets/*
+!secrets/README.md

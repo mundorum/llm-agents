@@ -22,7 +22,7 @@ SQL agents allow you to execute database queries as part of your agent pipeline.
 ```
 Title: Product Query
 Model: SQL
-Prompt: SELECT * FROM products WHERE category = '{Category}' LIMIT 10
+Prompt: SELECT * FROM products WHERE category = '{{Category}}' LIMIT 10
 Subscribe: START
 Publish: QUERY_RESULTS
 ☑ Show result
@@ -43,28 +43,28 @@ SQL agents support all standard placeholders:
 
 **Data Sources**:
 ```sql
-Prompt: SELECT * FROM {TableName} WHERE status = 'active'
+Prompt: SELECT * FROM {{TableName}} WHERE status = 'active'
 ```
 
 **User Question**:
 ```sql
-Prompt: -- User asked: {question}
-SELECT * FROM orders WHERE customer_name LIKE '%{question}%'
+Prompt: -- User asked: {{question}}
+SELECT * FROM orders WHERE customer_name LIKE '%{{question}}%'
 ```
 
 **Previous Agent Output**:
 ```sql
-Prompt: -- Previous analysis: {input}
-SELECT * FROM products WHERE id IN ({input})
+Prompt: -- Previous analysis: {{input}}
+SELECT * FROM products WHERE id IN ({{input}})
 ```
 
 **Multiple Placeholders**:
 ```sql
-Prompt: SELECT {Columns} 
-FROM {TableName} 
-WHERE date > '{StartDate}' 
-  AND status = '{Status}'
-ORDER BY {OrderBy}
+Prompt: SELECT {{Columns}} 
+FROM {{TableName}} 
+WHERE date > '{{StartDate}}' 
+  AND status = '{{Status}}'
+ORDER BY {{OrderBy}}
 ```
 
 ### Dynamic Query Construction
@@ -75,7 +75,7 @@ Data Source: Filters
 Content: category = 'Books' AND price < 50
 
 Agent:
-Prompt: SELECT * FROM products WHERE {Filters}
+Prompt: SELECT * FROM products WHERE {{Filters}}
 ```
 
 **Example 2: Column Selection**
@@ -84,7 +84,7 @@ Data Source: SelectedColumns
 Content: id, name, price
 
 Agent:
-Prompt: SELECT {SelectedColumns} FROM products
+Prompt: SELECT {{SelectedColumns}} FROM products
 ```
 
 **Example 3: Parameterized Query**
@@ -95,7 +95,7 @@ Agent 1 (LLM): Extract parameters
 - Output: category='Electronics', max_price=100
 
 Agent 2 (SQL):
-Prompt: SELECT * FROM products WHERE category='{input}' AND price < 100
+Prompt: SELECT * FROM products WHERE category='{{input}}' AND price < 100
 ```
 
 ## Output Format
@@ -139,12 +139,12 @@ Agent 1 (SQL): Fetch Data
 - Publish: RAW_DATA
 
 Agent 2 (LLM): Analyze
-- Prompt: Analyze this sales data: {input}
+- Prompt: Analyze this sales data: {{input}}
 - Subscribe: RAW_DATA
 - Publish: ANALYSIS
 
 Agent 3 (LLM): Report
-- Prompt: Create report from: {input}
+- Prompt: Create report from: {{input}}
 - Subscribe: ANALYSIS
 ```
 
@@ -158,13 +158,13 @@ Agent 1 (SQL): Get Categories
 - Publish: CATEGORIES
 
 Agent 2 (LLM): Pick Category
-- Prompt: From these categories: {input}
-         Pick the most relevant for: {question}
+- Prompt: From these categories: {{input}}
+         Pick the most relevant for: {{question}}
 - Subscribe: CATEGORIES
 - Publish: SELECTED_CATEGORY
 
 Agent 3 (SQL): Get Products
-- Prompt: SELECT * FROM products WHERE category = '{input}'
+- Prompt: SELECT * FROM products WHERE category = '{{input}}'
 - Subscribe: SELECTED_CATEGORY
 - Publish: PRODUCTS
 ```
@@ -175,12 +175,12 @@ Agent 3 (SQL): Get Products
 
 ```
 Agent 1 (LLM): Generate Update Statement
-- Prompt: Create SQL UPDATE for: {question}
-         Table schema: {Schema}
+- Prompt: Create SQL UPDATE for: {{question}}
+         Table schema: {{Schema}}
 - Publish: UPDATE_SQL
 
 Agent 2 (SQL): Execute Update
-- Prompt: {input}
+- Prompt: {{input}}
 - Subscribe: UPDATE_SQL
 ```
 
@@ -197,8 +197,8 @@ Agent 1 (SQL): Count Records
 - Publish: ACTUAL_COUNT
 
 Agent 2 (LLM): Validate
-- Prompt: Expected: {ExpectedCount}
-         Actual: {input}
+- Prompt: Expected: {{ExpectedCount}}
+         Actual: {{input}}
          Are they equal? Explain any discrepancy.
 - Subscribe: ACTUAL_COUNT
 ```
@@ -213,7 +213,7 @@ Content: INNER JOIN order_items oi ON o.id = oi.order_id
 Agent (SQL):
 Prompt: SELECT o.id, o.date, p.name, oi.quantity
 FROM orders o
-{JoinClause}
+{{JoinClause}}
 WHERE o.date > '2024-01-01'
 ```
 
@@ -223,7 +223,7 @@ WHERE o.date > '2024-01-01'
 
 **Don't**:
 ```
-Prompt: SELECT * FROM users WHERE name = '{input}'
+Prompt: SELECT * FROM users WHERE name = '{{input}}'
 ```
 If input is: `' OR '1'='1` → SQL injection!
 
@@ -231,7 +231,7 @@ If input is: `' OR '1'='1` → SQL injection!
 Use agent validation first:
 ```
 Agent 1 (LLM): Validate Input
-- Prompt: Is this a safe user name? {input}
+- Prompt: Is this a safe user name? {{input}}
          Return SAFE or UNSAFE
 
 Agent 2 (SQL): Only if SAFE
@@ -245,8 +245,8 @@ Keep queries readable:
 ✅ Good:
 Prompt: SELECT id, name, price 
 FROM products 
-WHERE category = '{Category}' 
-  AND price < {MaxPrice}
+WHERE category = '{{Category}}' 
+  AND price < {{MaxPrice}}
 ORDER BY price DESC
 LIMIT 10
 
@@ -264,7 +264,7 @@ Agent 1 (SQL): Query
 - Might return error
 
 Agent 2 (LLM): Handle Result
-- Prompt: Check if this is an error: {input}
+- Prompt: Check if this is an error: {{input}}
          If error, explain. If success, analyze data.
 ```
 
@@ -285,14 +285,14 @@ Use LIMIT clauses appropriately.
 
 Add context for debugging:
 ```sql
-Prompt: -- Query generated for: {question}
--- Analyzing sales data for category: {Category}
+Prompt: -- Query generated for: {{question}}
+-- Analyzing sales data for category: {{Category}}
 SELECT 
     product_id,
     SUM(quantity) as total_sold,
     SUM(revenue) as total_revenue
 FROM sales
-WHERE category = '{Category}'
+WHERE category = '{{Category}}'
 GROUP BY product_id
 ORDER BY total_revenue DESC
 LIMIT 10
@@ -336,8 +336,8 @@ SQL Agent: Query with conditions
 SQL Agent: Get list of IDs
 ↓ (Published to topic)
 Data Source: Store IDs (subscribes to topic)
-↓ (IDs available as {IDList})
-SQL Agent: Query details using {IDList}
+↓ (IDs available as {{IDList}})
+SQL Agent: Query details using {{IDList}}
 ```
 
 ## Examples
@@ -356,7 +356,7 @@ Agent 1 (SQL): Get Orders
     total_amount,
     status
 FROM orders
-WHERE customer_id = '{question}'
+WHERE customer_id = '{{question}}'
 ORDER BY order_date DESC
 - Subscribe: START
 - Publish: ORDERS
@@ -388,7 +388,7 @@ Agent 1 (SQL): Sales Data
     COUNT(*) as order_count,
     SUM(total_amount) as revenue
 FROM orders
-WHERE order_date >= '{DateRange}'
+WHERE order_date >= '{{DateRange}}'
 GROUP BY DATE(order_date)
 ORDER BY date
 - Subscribe: START
@@ -396,7 +396,7 @@ ORDER BY date
 
 Agent 2 (LLM): Analyze Trends
 - Model: phi3
-- Prompt: Analyze these sales trends: {input}
+- Prompt: Analyze these sales trends: {{input}}
          Identify patterns and anomalies.
 - Subscribe: SALES_DATA
 - ☑ Show result
@@ -410,12 +410,12 @@ Data Source: Config
 Content: {"table": "products", "condition": "price < 100"}
 
 Agent 1 (LLM): Parse Config
-- Prompt: From this config: {Config}
+- Prompt: From this config: {{Config}}
          Extract table name and output it
 - Publish: TABLE_NAME
 
 Agent 2 (SQL): Query Table
-- Prompt: SELECT * FROM {input} WHERE price < 100 LIMIT 20
+- Prompt: SELECT * FROM {{input}} WHERE price < 100 LIMIT 20
 - Subscribe: TABLE_NAME
 - ☑ Show result
 ```

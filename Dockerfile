@@ -24,8 +24,13 @@ COPY database.py .
 COPY db_extensions.py .
 COPY embeddings.py .
 COPY parser.py .
+COPY llm_gateway.py .
+COPY default_models.json .
 COPY static/ ./static/
 COPY data/ ./data/
+# API keys for external models are NOT copied: on HuggingFace Spaces set them
+# as Space secrets (GROQ_API_KEY, OPENROUTER_API_KEY, MISTRAL_API_KEY); with
+# Docker, mount secrets/ read-only at /run/secrets. See secrets/README.md.
 
 # Create directory for Ollama models
 RUN mkdir -p /root/.ollama
