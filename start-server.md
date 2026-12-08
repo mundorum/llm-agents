@@ -4,12 +4,12 @@
 
 With restricted GPU:
 ~~~bash
-OLLAMA_CONTEXT_LENGTH=2048 ./ollama serve
+OLLAMA_CONTEXT_LENGTH=2048 ollama serve
 ~~~
 
 With CPU
 ~~~bash
-CUDA_VISIBLE_DEVICES=-1 ROCR_VISIBLE_DEVICES=-1 ./ollama serve
+CUDA_VISIBLE_DEVICES=-1 ROCR_VISIBLE_DEVICES=-1 ollama serve
 ~~~
 
 ## FastAPI
