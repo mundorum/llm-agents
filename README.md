@@ -126,7 +126,7 @@ External models are called through `llm_gateway.py`, which follows the Mundorum 
 2. `secrets/<provider>_api_key` (or `$LLM_SECRETS_DIR/<provider>_api_key`; `/run/secrets` in Docker when present)
 3. `<PROVIDER>_API_KEY` environment variable: how HuggingFace Spaces exposes Space secrets
 
-See [`secrets/README.md`](secrets/README.md). To use one, open ⚙, *Add model*, set **Source** to *External*, choose the provider and type the provider's model ID (e.g. `llama-3.3-70b-versatile` for Groq). Optional settings: `LLM_TIMEOUT_SECONDS` (120), `LLM_MAX_TOKENS` (2048), `LLM_APP_URL` (OpenRouter attribution).
+See [`secrets/README.md`](secrets/README.md). To use one, open ⚙, *Add model*, set **Source** to *External*, choose the provider and type the model ID exactly as the provider's current model list gives it (models get retired, and an unknown ID returns HTTP 404). Optional settings: `LLM_TIMEOUT_SECONDS` (120), `LLM_MAX_TOKENS` (2048), `LLM_APP_URL` (OpenRouter attribution).
 
 Anyone who can open the app can spend the configured keys' credit, so configure keys only where you trust the users.
 
@@ -151,7 +151,7 @@ Anyone who can open the app can spend the configured keys' credit, so configure 
 }
 ```
 
-Each `stack` entry is a row of one or two blocks. External models are referenced as `provider:model` (e.g. `groq:llama-3.3-70b-versatile`). The full format is documented at the top of `static/js/configmodel.js`. Configs in the 1.x format (`agents` / `dataSources` / `views`) are still accepted by *Import Config* and by `?setup=<url>`.
+Each `stack` entry is a row of one or two blocks. External models are referenced as `provider:model` (e.g. `groq:<model-id>`). The full format is documented at the top of `static/js/configmodel.js`. Configs in the 1.x format (`agents` / `dataSources` / `views`) are still accepted by *Import Config* and by `?setup=<url>`.
 
 ## URL parameters
 
@@ -176,6 +176,16 @@ Web UI (Vue 3) → FastAPI Server → Message Bus
 - **Frontend**: Vue 3 (no build step), Tabler icons, marked + DOMPurify, Mundorum design tokens (`static/tokens.css`)
 - **LLM Runtime**: Ollama (internal), OpenAI-compatible providers via `llm_gateway.py` (external)
 - **Orchestration**: Custom pub/sub message bus
+
+## Developer documentation
+
+- [CLAUDE.md](CLAUDE.md): orientation and the rules that are easy to break
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): server, bus, agent kinds, models, gateway, event protocol, deployment
+- [docs/FRONTEND.md](docs/FRONTEND.md): UI state, persistence and autosave, versioning, drag and drop, modes
+- [docs/CONFIG_FORMAT.md](docs/CONFIG_FORMAT.md): configuration, package, local storage, requests, 1.x migration
+- [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): running, testing, recipes for common changes, deploying
+- [docs/DECISIONS.md](docs/DECISIONS.md): design decisions and their reasons
+- [tests/README.md](tests/README.md): the test suite
 
 ## Educational Value
 

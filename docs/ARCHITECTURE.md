@@ -1,0 +1,136 @@
+# Architecture (system version 2.0)
+
+How the server, the bus and the browser fit together. UI internals are in [FRONTEND.md](FRONTEND.md); the JSON shapes in [CONFIG_FORMAT.md](CONFIG_FORMAT.md).
+
+## Overview
+
+```
+Browser (Vue 3, static/js)                         Server (FastAPI, server.py)
+┌───────────────────────────────┐   GET /environment   ┌──────────────────────────────┐
+│ config in memory + localStorage│ ───────────────────▶ │ default_models.json          │
+│ stack of blocks                │                      │ llm_gateway.configured_...() │
+│                                │   POST /execute      │                              │
+│ Run all ──────────────────────────────────────────▶   │ execute_pipeline ─┐          │
+│ ▶ on one agent ───────────────────────────────────▶   │ execute_single_agent ─┐      │
+│                                │ ◀── SSE events ───── │          run_agent ◀┘◀┘      │
+│ handleEvent: views, log,       │                      │   execute_agent ─▶ Ollama     │
+│ agent status, lastMessages     │                      │                 ─▶ transformers│
+└───────────────────────────────┘                      │                 ─▶ llm_gateway │
+                                                        │                 ─▶ DuckDB      │
+                                                        │                 ─▶ SWI-Prolog  │
+                                                        └──────────────────────────────┘
+```
+
+- The **browser owns the configuration**: blocks, layout, versions and results live in memory and in `localStorage`. The server is stateless between requests, except caches: NER pipelines, the DuckDB connection, and the process-wide Prolog engine.
+- Each run sends the **whole relevant configuration** (agents and data sources) to the server. The server streams back events, and the browser applies them.
+- Views (textual, NER, log) exist only in the browser. The server knows nothing about them: a view shows the messages published on its subscribe topic.
+
+## Endpoints
+
+| Method and path | Purpose |
+|---|---|
+| `GET /` | `static/index.html` |
+| `GET /static/...` | static files |
+| `GET /environment` | `{systemVersion, defaultModels, providers:[{name,label,configured}]}`; never keys |
+| `POST /execute` | full pipeline; body `ExecutionRequest`; SSE response |
+| `POST /execute/agent` | one agent alone; body `SingleAgentRequest`; SSE response |
+| `GET /health` | `{status:"ok", version}` |
+| `GET /status` | `{ready: db_ready}` (DuckDB initialized?) |
+
+SSE framing: each event is `data: <json>\n\n` (`create_event`). The browser parser (`streamEvents`) buffers across reads and skips malformed lines.
+
+## Request models (pydantic, server.py)
+
+- `DataSource {label, content, type: passive|active, subscribe_topic, append_content, split_last_line, first_topic, next_topic, publish_topic}`
+- `ModelSpec {name, type: llm|ner, source: internal|external, provider}`
+- `Agent {id, title, kind, prompt, model, model_spec, subscribe_topic, publish_topic, facts_rules, query}`. `model_config = ConfigDict(protected_namespaces=())` because of the `model_` prefix.
+- `ExecutionRequest {data_sources, user_question, agents}`
+- `SingleAgentRequest {agent, data_sources, input, user_question}`
+
+The browser builds these in `configmodel.js` (`requestAgent`, `requestDataSources`); see CONFIG_FORMAT.md.
+
+## The bus and the full pipeline (`execute_pipeline`)
+
+1. `MessageBus` keeps `subscribers` (topic → agents), `datasource_subscribers`, the last message per topic, and a `message_queue`. Topics are normalized (`lower().strip()`).
+2. Subscriptions are made in request order: agents on `subscribe_topic`; active data sources on `first_topic` and `next_topic`; passive data sources on `subscribe_topic`.
+3. `START` is published with `user_question`, or `"System initialized"` when it is empty. The UI always sends an empty question, so `{{question}}` is empty in 2.0; see DECISIONS.md.
+4. The queue is processed in order, up to `max_events = 200` messages. For each message, **data sources react first, then the agents** subscribed to the topic, sequentially in request order. An agent that publishes appends to the queue.
+5. **Loop guard without active data sources**: each topic is processed once. A later message on an already processed topic only reaches passive data sources with `append_content`, and never re-triggers agents. With an active data source, every message is processed (row loops need it), bounded by `max_events`.
+6. `no_subscribers` is emitted for topics nobody listens to.
+
+### Data sources
+
+- **Passive** (`update_passive_datasource`): content is replaced by the message, or appended with `append_content` (newline-separated). With `split_last_line`, only the message's last line is used. Emits `datasource_updated` with the new content.
+- **Active CSV dispatcher**: the content is parsed once per run (`parse_csv_rows`, first line = headers). A message on `first_topic` sets the cursor to row 0; one on `next_topic` advances it. The row is published to `publish_topic` formatted as `* field: value` lines (`datasource_dispatched`, then `message_published`). Past the end it emits `datasource_exhausted`.
+- Data source **labels are template variables** for every agent (`{{label}}`, case-insensitive). `template_values` is rebuilt for each agent call from `request.data_sources`, whose objects are updated in place: passive updates replace or append the content, and an active source holds its current row. Agents triggered later in the same run therefore see the updated content.
+
+### Single agent run (`execute_single_agent`)
+
+`/execute/agent` runs one agent once with the given `input`. It uses the same `run_agent` as the pipeline. After the run, passive data sources subscribed to a topic the agent published on are updated. No other agent and no active data source reacts. The event stream is wrapped in `bus_init` and `execution_complete`, both carrying `single_agent` and `agent_id`. The browser picks the input; see FRONTEND.md, *Execution*.
+
+## Agent execution (`run_agent` → `execute_agent`)
+
+`run_agent` emits the agent events, calls `execute_agent`, then publishes the result on `publish_topic` (when set). Any exception becomes an `error` event with the `agent_id`; the run continues with other agents.
+
+The template values are `{input, question, <data source labels>}`. `input` and `question` override a data source with the same label. `render_template` makes a single pass with `PLACEHOLDER_RE = \{\{\s*([^{}]+?)\s*\}\}`, so injected text is never expanded again and unknown names stay literally.
+
+| `agent_kind` | Behaviour |
+|---|---|
+| `sql` | Rendered prompt is the SQL (empty → the input). `ensure_database_ready()` lazily builds DuckDB (`medical.db` in the working directory) from `data/DerivedKnowledgeGraph_final.csv`, with sentence-transformers embeddings (`paraphrase-MiniLM-L3-v2`) and UDFs `embed_symptoms(list)`, `cosine(v1, v2)`. Output JSON `{columns, rows, row_count}` or `{error}`. Extra events: `database_initializing/ready`, `sql_result`. |
+| `prolog` | `facts_rules` and `query` are rendered. The input is appended to the facts unless `{{input}}` appears in them. If both are empty (1.x), the rendered prompt is split: `?-` line = query, the rest = facts. Runs with PySwip (consults a temp `.pl` file). Output `{solutions, solution_count}` or `{error}`. Extra event `prolog_result`. Needs SWI-Prolog installed (it is in the Docker image). |
+| `ner2prolog` | Rendered prompt (empty → input) must be NER JSON `{entities:[{text, entity_type, start, end, score}]}`. Output is one `entity(I, 'TYPE', 'text', Start, End, Score).` fact per line. Extra event `ner_to_prolog_result`. |
+| `model` | See below. |
+
+`agent_kind` falls back to the 1.x convention (`model` = `SQL` / `PROLOG` / `NER2PROLOG`) when `kind` is missing or unknown.
+
+### Model agents
+
+`resolve_model_spec` uses the browser's `model_spec`. Without one (1.x request, or a key missing from the browser's model list), the `model` name is internal, and it is NER if it is one of `LEGACY_NER_MODELS`, LLM otherwise.
+
+- **external** (LLM only): `await llm_gateway.chat(provider, name, [{role:user, content: prompt}], temperature=0.1)`.
+- **internal NER**: transformers `pipeline("ner", aggregation_strategy="simple")`, cached per model, downloaded on first use. The text is the rendered prompt (empty → input). Output JSON `{text, entities:[{text, entity_type, start, end, score}]}`, which is what the NER view and `ner2prolog` read.
+- **internal LLM**: `langchain_community.llms.Ollama(model, temperature=0.1).invoke`, run with `asyncio.to_thread` so the event stream keeps flowing.
+
+## External model gateway (`llm_gateway.py`)
+
+This module mirrors the Mundorum platform gateway (`platform/server/llm/gateway.py`, used by VP Studio).
+
+- `PROVIDERS`: `groq` (`https://api.groq.com/openai/v1`), `openrouter` (`https://openrouter.ai/api/v1`, attribution headers), `mistral`. Every provider speaks OpenAI chat-completions, so adding one is one `ProviderSpec` entry (`unsupported_params`, `renamed_params`, `attribution_headers`).
+- Key lookup (`locate_api_key`):
+  1. `<PROVIDER>_API_KEY_FILE`;
+  2. `<secrets_dir>/<provider>_api_key`, where `secrets_dir` is `$LLM_SECRETS_DIR`, else `/run/secrets` if it exists, else `./secrets`;
+  3. env var `<PROVIDER>_API_KEY`, which is how HF Spaces exposes secrets.
+- `chat()` posts `{base_url}/chat/completions` with httpx. Settings: `LLM_TIMEOUT_SECONDS` (default 120), `LLM_MAX_TOKENS` (default 2048, as `max_tokens`), `LLM_APP_URL` (OpenRouter referer). Errors raise `LLMError`, `UnknownProvider` or `ProviderNotConfigured`. Their messages say where to put the key and reach the UI as the agent's error.
+- `configured_providers()` → `[{name, label, configured}]`; never the key.
+
+## Event protocol (server → browser)
+
+| type | fields | browser effect (`handleEvent`) |
+|---|---|---|
+| `bus_init` | `single_agent?`, `agent_id?` | log |
+| `agent_subscribed` | `agent, agent_id, topic` | log |
+| `datasource_subscribed` | `datasource, topic` | log |
+| `message_published` | `topic, content` | log; `lastMessages[topic] = content`; fills views subscribed to the topic (NER view parses `{text, entities}`) |
+| `no_subscribers` | `topic` | log (as error) |
+| `datasource_updated` | `datasource, topic, content, appended, split_last_line` | log; sets that data source's content in the UI |
+| `datasource_dispatched` | `datasource, source_topic, publish_topic, row, content` | log |
+| `datasource_exhausted` | `datasource, topic` | log |
+| `agent_triggered` | `agent, agent_id, topic` | status running |
+| `agent_processing` | `agent, agent_id` | log |
+| `agent_input` / `agent_output` | `agent_id, content` | log (output clipped) |
+| `database_initializing` / `database_ready` | (none) | log |
+| `sql_result` | `sql, rows` | log |
+| `prolog_result` | `code, solutions` | log |
+| `ner_to_prolog_result` | `facts, fact_count` | log |
+| `agent_completed` | `agent, agent_id` | status done |
+| `error` | `message, agent_id?` | log; status error with message (shown in the block) |
+| `execution_complete` | `single_agent?, agent_id?` | log |
+
+When adding an event, emit it in server.py, handle it in `handleEvent` (app.js), and add a row here.
+
+## Deployment
+
+- `Dockerfile`: python:3.11-slim, apt `curl zstd swi-prolog`, Ollama install script, `pip install -r requirements.txt`, explicit `COPY` of each server file plus `static/` and `data/`. Port 7860. `start.sh` starts `ollama serve`, pulls `phi4-mini`, `MedAIBase/MedGemma1.5:4b` and `deepseek-coder:1.3b`, then runs uvicorn. NER models download on first use.
+- `secrets/` is never copied. On the Space, keys are Space secrets (env vars).
+- HF docs say Docker Spaces run as UID 1000, while the image keeps Ollama data in `/root/.ollama`. This has worked since 1.x; it is the first place to look if model writes ever fail.
+- The page is shown inside an iframe on huggingface.co, so the UI uses `localStorage` (partitioned per site by browsers, still works), no `window.confirm` (see DECISIONS.md), and downloads through `<a download>`.

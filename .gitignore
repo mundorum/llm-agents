@@ -53,3 +53,4 @@ medical.db
 # External model API keys (see secrets/README.md)
 secrets/*
 !secrets/README.md
+tests/output/
