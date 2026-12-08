@@ -22,9 +22,11 @@ const app = reactive({
   toasts: [],
   lastSaved: null,
   storedVersion: 0,         // bumped to refresh the Load list
+  fresh: false,             // a New Config not written yet (see isPristine)
 });
 
 let lastSavedSignature = null;
+let pristineSignature = null;   // content of the fresh config as created
 let ready = false;          // no saving until the startup config is in place
 
 /* ── helpers ─────────────────────────────────────────────────────────── */
@@ -71,10 +73,21 @@ function answerAsk(value) {
 
 /* ── persistence ─────────────────────────────────────────────────────── */
 
+/* An untouched New Config: created by default and never changed or saved.
+   Autosave leaves it out of local storage; only Save Config writes it. */
+function contentSignature(cfg) {
+  return JSON.stringify({ ...M.toDocument(cfg, { results: false }), updatedAt: null });
+}
+function isPristine() {
+  return app.fresh && app.cfg.rows.length === 0 && contentSignature(app.cfg) === pristineSignature;
+}
+
 /* Write the current config (with results) to local storage. Skips the write
-   when nothing changed since the last save, so updatedAt stays meaningful. */
+   when nothing changed since the last save, so updatedAt stays meaningful.
+   Automatic saves (announce false) skip an untouched New Config. */
 function saveCurrent({ announce = false } = {}) {
   if (!ready) return false;
+  if (!announce && isPristine()) return true;
   const doc = M.toDocument(app.cfg, { results: true });
   const signature = JSON.stringify({ ...doc, updatedAt: null });
   try {
@@ -84,6 +97,7 @@ function saveCurrent({ announce = false } = {}) {
       lastSavedSignature = signature;
       app.lastSaved = new Date();
     }
+    app.fresh = false;
     M.storage.setCurrentId(app.cfg.id);
     if (announce) toast(`Saved "${app.cfg.title}" v${app.cfg.version} to local storage`, 'success');
     return true;
@@ -95,8 +109,10 @@ function saveCurrent({ announce = false } = {}) {
   }
 }
 
-function setConfig(cfg) {
+function setConfig(cfg, { fresh = false } = {}) {
   app.cfg = cfg;
+  app.fresh = fresh;
+  pristineSignature = fresh ? contentSignature(cfg) : null;
   app.agentStatus = {};
   app.showConfigMeta = false;
   lastSavedSignature = JSON.stringify({ ...M.toDocument(cfg, { results: true }), updatedAt: null });
@@ -116,8 +132,7 @@ const actions = {
   newConfig() {
     if (app.running) return;
     saveCurrent();
-    setConfig(M.newConfig());
-    saveCurrent();
+    setConfig(M.newConfig(), { fresh: true });
     toast(`New configuration "${app.cfg.title}"`, 'success');
   },
 
@@ -144,8 +159,7 @@ const actions = {
     if (!(await ask(msg))) return;
     M.storage.remove(summary.id);
     if (isCurrent) {
-      setConfig(M.newConfig());
-      saveCurrent();
+      setConfig(M.newConfig(), { fresh: true });
     } else if (app.cfg.previousVersion === summary.id || app.cfg.nextVersion === summary.id) {
       // storage.remove relinked the neighbours; mirror that in memory
       const fresh = M.storage.load(app.cfg.id);
@@ -883,8 +897,10 @@ const Root = {
       const next = app.cfg.nextVersion && M.storage.load(app.cfg.nextVersion);
       return next ? next.version : null;
     });
+    // An untouched New Config has nothing to store as a version.
+    const pristine = computed(() => isPristine());
     function openVersionDialog() {
-      if (app.running) return;
+      if (app.running || pristine.value) return;
       saveCurrent();
       versionDraft.value = M.suggestNextVersion(app.cfg.version, familyLabels());
       app.modal = 'version';
@@ -907,7 +923,7 @@ const Root = {
     function startImport() { importInput.value?.click(); }
 
     return { app, a: actions, M, importInput, startImport, rowBlocks, visibleRows, hasAgents, hasLogView, rowClasses,
-             showOlder, storedList, fmtDate, versionDraft, versionError, nextVersionTitle, openVersionDialog, confirmVersion,
+             showOlder, storedList, fmtDate, versionDraft, versionError, nextVersionTitle, openVersionDialog, confirmVersion, pristine,
              exportOpts, familySize, duplicateModelKeys, providerLabel, answerAsk };
   },
   template: `
@@ -920,8 +936,9 @@ const Root = {
               title="Configuration description" aria-label="Configuration description"
               @click="app.showConfigMeta = !app.showConfigMeta"><i class="ti ti-info-circle"></i></button>
       <span class="version-chip" title="Configuration version"><i class="ti ti-git-branch"></i>v[[ app.cfg.version ]]</span>
-      <button class="tb-btn ghost small" :disabled="!!app.running" @click="openVersionDialog"
-              title="Store this version and continue on a new version"><i class="ti ti-versions"></i>New version</button>
+      <button class="tb-btn ghost small" :disabled="!!app.running || pristine" @click="openVersionDialog"
+              :title="pristine ? 'Nothing to version yet: change or save this new configuration first'
+                               : 'Store this version and continue on a new version'"><i class="ti ti-versions"></i>New version</button>
       <span class="tb-sep"></span>
       <label class="dev-toggle">Development mode <input type="checkbox" class="toggle" v-model="app.devMode"></label>
       <span v-if="app.devMode" class="sys-version" title="System version">v[[ M.SYSTEM_VERSION ]]</span>
@@ -937,7 +954,8 @@ const Root = {
       <input ref="importInput" type="file" accept=".json,application/json" hidden @change="a.importFile($event)">
       <button class="tb-btn ghost" @click="app.modal = 'export'" title="Export to a file"><i class="ti ti-file-export"></i>Export Config</button>
       <span class="tb-sep"></span>
-      <span v-if="app.lastSaved" class="saved-note" title="Saved in this browser's local storage">Saved [[ app.lastSaved.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}) ]]</span>
+      <span v-if="pristine" class="saved-note" title="A new, unchanged configuration is not saved automatically; Save Config stores it">Not saved</span>
+      <span v-else-if="app.lastSaved" class="saved-note" title="Saved in this browser's local storage">Saved [[ app.lastSaved.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}) ]]</span>
       <button class="tb-btn run-all" :disabled="!!app.running || !hasAgents" @click="a.runAll()" title="Run the whole publish/subscribe composition">
         <i class="ti" :class="app.running === 'all' ? 'ti-loader-2 spin' : 'ti-player-play'"></i>[[ app.running === 'all' ? 'Running…' : 'Run all' ]]
       </button>
@@ -1163,7 +1181,7 @@ async function start() {
   }
   if (!loaded) {
     const currentId = M.storage.getCurrentId();
-    if (!(currentId && M.storage.has(currentId) && openStored(currentId))) setConfig(M.newConfig());
+    if (!(currentId && M.storage.has(currentId) && openStored(currentId))) setConfig(M.newConfig(), { fresh: true });
   }
   ready = true;
   saveCurrent();
