@@ -179,6 +179,36 @@ with sync_playwright() as p:
     check(True, 'external model without key reports a clear error')
     check(page.evaluate("JSON.parse(localStorage.getItem('pubsub-agents:env')).models.length") == 6, 'env stored in local storage')
 
+    # LLM agent: temperature (dev mode only) and a foldable system prompt
+    llm = page.locator('.block-agent').last
+    check(llm.locator('.temp-field input').input_value() == '0.1', 'LLM agent: default temperature 0.1')
+    check(llm.locator('.system-field textarea').count() == 0 and 'empty' in llm.locator('.system-field .fold-note').inner_text(),
+          'system prompt folded and empty by default')
+    llm.locator('.temp-field input').fill('0.7')
+    llm.locator('.system-field .fold-toggle').click()
+    llm.locator('.system-field textarea').fill('Be brief about {{input}}')
+    run_btn = llm.locator('button[aria-label="Run this agent alone"]')
+    with page.expect_request(lambda r: r.url.endswith('/execute/agent')) as req:
+        run_btn.click()
+    sent = req.value.post_data_json['agent']
+    check(sent['system_prompt'] == 'Be brief about {{input}}' and sent['temperature'] == 0.7,
+          f"run request carries system prompt and temperature ({sent.get('system_prompt')!r}, {sent.get('temperature')!r})")
+    expect(run_btn).to_be_enabled(timeout=20000)
+    page.click('text=Save Config')
+
+    def user_view():
+        up = ctx.new_page(); up.goto(BASE + '?mode=user'); up.wait_for_selector('.block')
+        agent = up.locator('.block-agent').last
+        seen = (agent.locator('.system-field textarea').count(), agent.locator('.fold-toggle').count(),
+                agent.locator('.temp-field').count())
+        up.close()
+        return seen
+    check(user_view() == (1, 0, 0), 'user mode: open system prompt shown (no fold button), no temperature')
+    llm.locator('.system-field .fold-toggle').click()
+    check('hidden in user mode' in llm.locator('.system-field .fold-note').inner_text(), 'folded system prompt: hidden in user mode note')
+    page.click('text=Save Config')
+    check(user_view() == (0, 0, 0), 'user mode: folded system prompt hidden')
+
     # delete a block through the in-page confirmation
     n = page.locator('.block').count()
     page.locator('.block-agent').last.locator('button[title="Delete block"]').click()

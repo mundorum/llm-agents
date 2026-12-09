@@ -16,12 +16,15 @@
  * }
  * Blocks share { id, type: agent|datasource|view, kind, description, visible }:
  *   agent      kind model|sql|prolog|ner2prolog; title, model, prompt,
- *              factsRules, query, subscribeTopic, publishTopic
+ *              factsRules, query, subscribeTopic, publishTopic;
+ *              LLM models only: systemPrompt (empty: none sent),
+ *              systemFolded (folded: hidden in User Mode, still sent),
+ *              temperature (0–2, default DEFAULT_TEMPERATURE)
  *   datasource kind passive|active|pdf; label, content, subscribeTopic,
  *              appendContent, splitLastLine, firstTopic, nextTopic, publishTopic;
  *              pdf: documents [{name, text, pages, words, truncated}]
- *              (extracted text, not the file; the server wraps it in a
- *              <documents> block for {{label}})
+ *              (extracted text, not the file; {{label}} injects one
+ *              <document name="…"> block per file, with no wrapper)
  *   view       kind textual|ner|logs; title, subscribeTopic, renderMode,
  *              nerTab (+ content, entities with results)
  *
@@ -102,11 +105,17 @@ export function defaultTitle(type, kind, blocks) {
   return `${VIEW_KINDS[kind].title} ${count(b => b.type === 'view' && b.kind === kind)}`;
 }
 
+export const DEFAULT_TEMPERATURE = 0.1;   // server.py DEFAULT_TEMPERATURE
+export const MAX_TEMPERATURE = 2;
+export const normalizeTemperature = v =>
+  (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= MAX_TEMPERATURE ? v : DEFAULT_TEMPERATURE);
+
 export function makeBlock(type, kind, blocks = []) {
   const base = { id: newBlockId(), type, kind, description: '', visible: true };
   if (type === 'agent') {
     return { ...base, kind: kind || 'model', title: defaultTitle(type, kind, blocks), model: '',
-             prompt: '', factsRules: '', query: '', subscribeTopic: '', publishTopic: '' };
+             prompt: '', systemPrompt: '', systemFolded: true, temperature: DEFAULT_TEMPERATURE,
+             factsRules: '', query: '', subscribeTopic: '', publishTopic: '' };
   }
   if (type === 'datasource') {
     return { ...base, kind: kind || 'passive', label: defaultTitle(type, kind, blocks), content: '',
@@ -132,6 +141,8 @@ export function normalizeBlock(raw) {
     return { ...common,
       kind: AGENT_KINDS.some(k => k.value === raw.kind) ? raw.kind : 'model',
       title: str(raw.title), model: str(raw.model), prompt: str(raw.prompt),
+      systemPrompt: str(raw.systemPrompt), systemFolded: raw.systemFolded !== false,
+      temperature: normalizeTemperature(raw.temperature),
       factsRules: str(raw.factsRules), query: str(raw.query),
       subscribeTopic: str(raw.subscribeTopic), publishTopic: str(raw.publishTopic) };
   }
@@ -216,6 +227,8 @@ export function toDocument(cfg, { results = false } = {}) {
     const common = { id: b.id, type: b.type, kind: b.kind, description: b.description || '', visible: b.visible !== false };
     if (b.type === 'agent') {
       return { ...common, title: b.title, model: b.kind === 'model' ? b.model : '', prompt: b.prompt,
+               systemPrompt: b.systemPrompt || '', systemFolded: b.systemFolded !== false,
+               temperature: normalizeTemperature(b.temperature),
                factsRules: b.factsRules, query: b.query, subscribeTopic: b.subscribeTopic, publishTopic: b.publishTopic };
     }
     if (b.type === 'datasource') {
@@ -459,6 +472,9 @@ export function requestAgent(agent, models) {
     // as an internal (Ollama) model, which is what 1.x configs expect.
     model_spec: model ? modelSpec(model) : null,
     prompt: agent.prompt, facts_rules: agent.factsRules || '', query: agent.query || '',
+    // Only model agents use them; the server ignores them for NER models.
+    system_prompt: agent.kind === 'model' ? agent.systemPrompt || '' : '',
+    temperature: agent.kind === 'model' ? normalizeTemperature(agent.temperature) : null,
     subscribe_topic: agent.subscribeTopic || '', publish_topic: agent.publishTopic || null,
   };
 }

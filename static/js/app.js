@@ -1150,6 +1150,8 @@ const BlockCard = {
       set: v => { if (b.type === 'datasource') b.label = v; else b.title = v; },
     });
     const model = computed(() => (b.type === 'agent' && b.kind === 'model' ? findModel(b.model) : null));
+    // System prompt and temperature: LLMs only (a model not in the environment runs as an Ollama LLM).
+    const isLlm = computed(() => b.type === 'agent' && b.kind === 'model' && model.value?.type !== 'ner');
     const status = computed(() => app.agentStatus[b.id] || null);
     const duplicateLabel = computed(() => b.type === 'datasource' && !!b.label &&
       M.allBlocks(app.cfg).some(o => o !== b && o.type === 'datasource' && o.label.trim().toLowerCase() === b.label.trim().toLowerCase()));
@@ -1189,7 +1191,7 @@ const BlockCard = {
       event.preventDefault();
       actions.addDocuments(b, event.dataTransfer.files);
     };
-    return { app, a: actions, M, showMeta, icon, title, model, status, badge,
+    return { app, a: actions, M, showMeta, icon, title, model, isLlm, status, badge,
              internalModels, externalModels, providerLabel, providerNote, modelKey: M.modelKey,
              docInput, openDoc, fileDrag, docIcon, docStats, pickDocuments, onFileDragOver, onFileDrop };
   },
@@ -1253,6 +1255,23 @@ const BlockCard = {
               <option v-if="block.model && !model" :value="block.model">[[ block.model ]] (not in environment)</option>
             </select>
           </div>
+          <div v-if="isLlm" class="field temp-field">
+            <label>Temperature</label>
+            <input v-model.number="block.temperature" type="number" min="0" :max="M.MAX_TEMPERATURE" step="0.05" class="inp"
+                   :title="'0 to ' + M.MAX_TEMPERATURE + '; default ' + M.DEFAULT_TEMPERATURE">
+          </div>
+        </div>
+        <!-- System prompt: folded, it is still sent but hidden in User Mode. -->
+        <div v-if="isLlm && (app.devMode || !block.systemFolded)" class="field system-field">
+          <button v-if="app.devMode" type="button" class="fold-toggle field-label" :aria-expanded="!block.systemFolded"
+                  :title="block.systemFolded ? 'Folded: sent, but hidden in User Mode' : 'Open: shown in User Mode too'"
+                  @click="block.systemFolded = !block.systemFolded">
+            <i class="ti" :class="block.systemFolded ? 'ti-chevron-right' : 'ti-chevron-down'"></i>System prompt
+            <span v-if="block.systemFolded" class="fold-note">[[ block.systemPrompt.trim() ? '· hidden in user mode' : '· empty, none sent' ]]</span>
+          </button>
+          <label v-else>System prompt</label>
+          <textarea v-if="!block.systemFolded" v-model="block.systemPrompt" class="inp code" rows="3"
+                    placeholder="Optional; empty sends none. Inject with {{input}}, {{question}} or a data source label, as in the prompt"></textarea>
         </div>
         <template v-if="block.kind === 'prolog'">
           <div class="field">

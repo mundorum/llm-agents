@@ -2,7 +2,7 @@ from fastapi import FastAPI, Request, Depends, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse, FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from langchain_community.llms import Ollama
 from typing import List, Dict, Optional, AsyncGenerator
 import json
@@ -112,6 +112,10 @@ class Agent(BaseModel):
     # kind was encoded in `model` ("SQL", "PROLOG", "NER2PROLOG").
     kind: Optional[str] = None
     prompt: Optional[str] = ""
+    # LLM model agents only: a system prompt (same {{name}} injection; empty
+    # sends none) and the call's temperature (None: DEFAULT_TEMPERATURE).
+    system_prompt: Optional[str] = ""
+    temperature: Optional[float] = Field(default=None, ge=0, le=2)
     model: str = ""
     model_spec: Optional[ModelSpec] = None
     subscribe_topic: str = ""
@@ -199,11 +203,13 @@ def is_passive_datasource(datasource: DataSource) -> bool:
     return not is_active_datasource(datasource) and not is_pdf_datasource(datasource)
 
 def prepare_data_sources(data_sources: List[DataSource]) -> None:
-    """A PDF data source's content is the <documents> block of its files:
-    that is what {{label}} injects. PDF sources never subscribe to topics."""
+    """A PDF data source's content is one <document name="…"> block per
+    file, with no wrapper (the prompt adds its own, e.g.
+    <documents>{{label}}</documents>): that is what {{label}} injects. PDF
+    sources never subscribe to topics."""
     for datasource in data_sources:
         if is_pdf_datasource(datasource):
-            datasource.content, _ = documents.source_block([d.model_dump() for d in datasource.documents])
+            datasource.content, _ = documents.document_blocks([d.model_dump() for d in datasource.documents])
 
 def parse_csv_rows(content: str) -> List[Dict[str, str]]:
     """Parse CSV content into row dictionaries using the first line as headers."""
@@ -230,9 +236,14 @@ def create_event(event_type: str, **kwargs):
     data = {"type": event_type, **kwargs}
     return f"data: {json.dumps(data)}\n\n"
 
-# Get LLM instance
-def get_llm(model_name: str):
-    return Ollama(model=model_name, temperature=0.1, base_url=OLLAMA_BASE_URL)
+# Temperature of a model agent that doesn't set one (the value used before
+# agents had their own).
+DEFAULT_TEMPERATURE = 0.1
+
+# Get LLM instance. No system prompt leaves the model's own default in place
+# (an empty string would replace it).
+def get_llm(model_name: str, temperature: float = DEFAULT_TEMPERATURE, system: Optional[str] = None):
+    return Ollama(model=model_name, temperature=temperature, base_url=OLLAMA_BASE_URL, system=system or None)
 
 # NER pipeline cache
 _ner_pipelines = {}
@@ -550,14 +561,21 @@ async def execute_agent(agent: Agent, input_content: str, data_sources: List[Dat
     if not spec.name:
         raise ValueError("no model selected")
 
+    # LLMs: the rendered system prompt, sent only when not empty, and the
+    # agent's temperature.
+    system_text = render_template(agent.system_prompt, values).strip()
+    temperature = DEFAULT_TEMPERATURE if agent.temperature is None else agent.temperature
+
     if spec.source == "external":
         if spec.type != "llm":
             raise ValueError(f"external {spec.type.upper()} models are not supported")
+        messages = [{"role": "system", "content": system_text}] if system_text else []
+        messages.append({"role": "user", "content": prompt_text})
         result = await llm_gateway.chat(
             spec.provider or "",
             spec.name,
-            [{"role": "user", "content": prompt_text}],
-            temperature=0.1,
+            messages,
+            temperature=temperature,
         )
         return result, None, None
 
@@ -582,7 +600,7 @@ async def execute_agent(agent: Agent, input_content: str, data_sources: List[Dat
         return packaged_json, entities, text_to_analyze
 
     # Internal LLM (Ollama); run off the event loop so events keep streaming
-    llm = get_llm(spec.name)
+    llm = get_llm(spec.name, temperature, system_text)
     result = await asyncio.to_thread(llm.invoke, prompt_text)
 
     return (result if isinstance(result, str) else str(result)), None, None

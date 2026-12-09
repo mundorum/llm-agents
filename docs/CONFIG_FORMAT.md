@@ -32,7 +32,7 @@ Common to all blocks: `id`, `type` (agent|datasource|view), `kind`, `description
 
 | type | kind | fields |
 |---|---|---|
-| `agent` | `model` \| `sql` \| `prolog` \| `ner2prolog` | `title`, `model` (model key, only for kind model), `prompt`, `factsRules`, `query` (prolog), `subscribeTopic`, `publishTopic` |
+| `agent` | `model` \| `sql` \| `prolog` \| `ner2prolog` | `title`, `model` (model key, only for kind model), `prompt`, `systemPrompt` (LLMs; empty: none sent), `systemFolded` (default true: the system prompt is still sent but hidden in User Mode), `temperature` (LLMs; 0–2, default 0.1), `factsRules`, `query` (prolog), `subscribeTopic`, `publishTopic` |
 | `datasource` | `passive` \| `active` \| `pdf` | `label` (the `{{label}}` name), `content`, `subscribeTopic`, `appendContent`, `splitLastLine` (passive), `firstTopic`, `nextTopic`, `publishTopic` (active), `documents` (pdf) |
 | `view` | `textual` \| `ner` \| `logs` | `title`, `subscribeTopic` (not logs), `renderMode` (raw\|markdown), `nerTab` (highlighted\|list\|aggregated\|raw); with results also `content`, `entities` |
 
@@ -90,8 +90,8 @@ Inside the platform the database holds the same configuration document, unchange
                       "split_last_line", "first_topic", "next_topic", "publish_topic",
                       "documents": [ { "name", "text" } ] } ],      // documents: pdf only, else []
   "user_question": "",
-  "agents": [ { "id", "title", "kind", "model", "prompt", "facts_rules", "query",
-                "subscribe_topic", "publish_topic",
+  "agents": [ { "id", "title", "kind", "model", "prompt", "system_prompt", "temperature", "facts_rules", "query",
+                "subscribe_topic", "publish_topic",          // system_prompt, temperature: model agents ('' and null otherwise)
                 "model_spec": { "name", "type": "llm|ner", "source": "internal|external", "provider" } | null } ] }
 
 // POST /execute/agent

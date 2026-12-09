@@ -67,15 +67,53 @@ for name, data, why in [('table.csv', b'a,b', 'Only PDF'), ('scan.pdf', make_pdf
     r = c.post('/extract', params={'name': name}, content=data)
     assert r.status_code == 422 and why in r.json()['detail'], (name, r.status_code, r.text)
 
-# {{label}} of a PDF source injects its documents as one <documents> block
+# {{label}} of a PDF source injects one <document> block per file, with no
+# wrapper: the prompt adds its own
 pdf_ds = server.DataSource(label="Paper", type="pdf", documents=[{"name": "a.pdf", "text": "Alpha"}, {"name": "b.txt", "text": "Beta"}])
 server.prepare_data_sources([pdf_ds])
 v3 = server.template_values("", "", [pdf_ds])
-assert server.render_template("Read {{paper}}", v3) == (
+assert server.render_template("Read <documents>\n{{paper}}\n</documents>", v3) == (
     'Read <documents>\n<document name="a.pdf">\nAlpha\n</document>\n<document name="b.txt">\nBeta\n</document>\n</documents>'), v3
 empty_pdf = server.DataSource(label="none", type="pdf")
 server.prepare_data_sources([empty_pdf])
 assert empty_pdf.content == ""
+
+# model agents: system prompt (injected; empty sends none) and temperature,
+# in process with the model calls replaced
+import asyncio
+sent = []
+async def fake_chat(provider, model, messages, **params):
+    sent.append((messages, params))
+    return "ok"
+class FakeLlm:
+    def __init__(self, **kwargs): self.kwargs = kwargs
+    def invoke(self, prompt): sent.append((prompt, self.kwargs)); return "ok"
+real_chat, real_ollama = server.llm_gateway.chat, server.Ollama
+server.llm_gateway.chat, server.Ollama = fake_chat, FakeLlm
+try:
+    ext = {"name": "llama", "type": "llm", "source": "external", "provider": "groq"}
+    def run(**agent):
+        agent = server.Agent(id="m", title="m", kind="model", model="x", **agent)
+        return asyncio.run(server.execute_agent(agent, "IN", [pdf_ds], "Q"))
+    run(model_spec=ext, prompt="Use {{input}}", system_prompt="You read <documents>{{paper}}</documents>.", temperature=0.7)
+    messages, params = sent.pop()
+    assert messages == [{"role": "system", "content": 'You read <documents><document name="a.pdf">\nAlpha\n</document>\n'
+                                                     '<document name="b.txt">\nBeta\n</document></documents>.'},
+                        {"role": "user", "content": "Use IN"}], messages
+    assert params == {"temperature": 0.7}, params
+    run(model_spec=ext, prompt="Hi", system_prompt="  ")             # empty: no system message, default temperature
+    assert sent.pop() == ([{"role": "user", "content": "Hi"}], {"temperature": server.DEFAULT_TEMPERATURE})
+    run(prompt="Hi {{question}}", system_prompt="Be brief.", temperature=0)   # no spec: internal Ollama
+    prompt, kwargs = sent.pop()
+    assert prompt == "Hi Q" and kwargs["system"] == "Be brief." and kwargs["temperature"] == 0, kwargs
+    run(prompt="Hi")
+    prompt, kwargs = sent.pop()
+    assert kwargs["system"] is None and kwargs["temperature"] == server.DEFAULT_TEMPERATURE, kwargs
+finally:
+    server.llm_gateway.chat, server.Ollama = real_chat, real_ollama
+r = c.post('/execute/agent', json={"agent": {"id": "t", "title": "t", "kind": "model", "prompt": "x", "temperature": 3},
+                                   "data_sources": []})
+assert r.status_code == 422, r.text
 
 # a PDF source never subscribes, even with a subscribe topic in the request
 body4 = {"data_sources": [{"label": "nerjson", "content": ner},

@@ -40,11 +40,11 @@ This system allows you to create and orchestrate multiple AI agents that communi
 - 🤖 **Multiple Models**: Support for general, medical, coding, and NER models
 - 🎯 **Topic-Based Routing**: Agents communicate through named topics
 - 📋 **Real-Time Logging**: Watch the message flow through the bus
-- ⚙️ **Customizable Prompts**: Each agent has its own prompt template
+- ⚙️ **Customizable Prompts**: Each agent has its own prompt template; LLM agents also have an optional system prompt (folded, it is hidden in user mode but still sent) and a temperature (development mode)
 - 🏷️ **Named Entity Recognition**: Dedicated NER agents with formatted output display
 - 💾 **Save/Load, Import/Export, Versions**: Local storage, files with optional results, and linked versions
 - 📊 **Subscribable Data Sources**: Data sources can subscribe to topics and update dynamically during execution
-- 📄 **PDF Data Sources**: add PDF or TXT files to a *PDF* data source (both modes); the server extracts their text, and `{{label}}` injects it into a prompt as a `<documents>` block, as in the Mundorum platform's VP Studio. Scanned PDFs without a text layer are refused.
+- 📄 **PDF Data Sources**: add PDF or TXT files to a *PDF* data source (both modes); the server extracts their text, and `{{label}}` injects it into a prompt as one `<document name="…">` block per file (wrap it yourself, e.g. `<documents>{{label}}</documents>`), as in the Mundorum platform's VP Studio. Scanned PDFs without a text layer are refused.
 
 ## How It Works
 

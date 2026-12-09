@@ -120,7 +120,8 @@ Inside the platform (`GET platform` gives `configsApi`), `startPlatformStorage()
 | | Development Mode | User Mode |
 |---|---|---|
 | drag handles, add bar, delete, visibility (eye) | ✓ | hidden |
-| block kind, model, topics, data source options | ✓ | hidden |
+| block kind, model, temperature, topics, data source options | ✓ | hidden |
+| LLM agent's system prompt | fold/unfold with the chevron | shown (editable) only if left unfolded |
 | config title, block titles | editable | read-only |
 | prompts, data source content | editable | editable |
 | PDF data source: add, inspect and remove documents | ✓ | ✓ |

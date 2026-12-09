@@ -4,7 +4,7 @@ a prompt receives through the data source's {{label}}.
 Pure Python (pypdf), no FastAPI.
 
 This mirrors the Mundorum platform's VP Studio (`vp/server/vp_studio/sources.py`):
-same extraction, same <documents> block. Keep the two in step.
+same extraction, same <document> blocks. Keep the two in step.
 
 Nothing is stored on the server: `POST /extract` returns the text, the
 browser keeps it in the data source block and sends it back with each run.
@@ -86,10 +86,12 @@ def word_count(text: str) -> int:
     return len(text.split())
 
 
-def source_block(documents: list[dict], limit: int = MAX_SOURCE_CHARS) -> tuple[str, bool]:
-    """The documents as one <documents> block for a prompt, at most `limit`
-    characters of document text; returns (text, truncated). A document
-    shorter than its fair share leaves the rest to the longer ones.
+def document_blocks(documents: list[dict], limit: int = MAX_SOURCE_CHARS) -> tuple[str, bool]:
+    """The documents as one <document name="…">…</document> block each,
+    one after the other, with no wrapper (a prompt template adds its own,
+    e.g. <documents>{{label}}</documents>), with at most `limit` characters
+    of document text; returns (text, truncated). A document shorter than its
+    fair share leaves the rest to the longer ones.
     No documents with text → ('', False)."""
     docs = [(str(d.get('name') or f'Document {i + 1}').replace('"', "'"), str(d.get('text') or ''))
             for i, d in enumerate(documents)]
@@ -106,4 +108,4 @@ def source_block(documents: list[dict], limit: int = MAX_SOURCE_CHARS) -> tuple[
         if len(text) > shares[i]:
             text, truncated = text[:shares[i]].rstrip() + '\n[…]', True
         parts.append(f'<document name="{name}">\n{text}\n</document>')
-    return '<documents>\n' + '\n'.join(parts) + '\n</documents>', truncated
+    return '\n'.join(parts), truncated

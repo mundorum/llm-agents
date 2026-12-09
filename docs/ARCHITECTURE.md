@@ -47,7 +47,7 @@ SSE framing: each event is `data: <json>\n\n` (`create_event`). The browser pars
 
 - `DataSource {label, content, type: passive|active|pdf, subscribe_topic, append_content, split_last_line, first_topic, next_topic, publish_topic, documents: [{name, text}]}` (`documents` for pdf only)
 - `ModelSpec {name, type: llm|ner, source: internal|external, provider}`
-- `Agent {id, title, kind, prompt, model, model_spec, subscribe_topic, publish_topic, facts_rules, query}`. `model_config = ConfigDict(protected_namespaces=())` because of the `model_` prefix.
+- `Agent {id, title, kind, prompt, system_prompt, temperature, model, model_spec, subscribe_topic, publish_topic, facts_rules, query}`. `system_prompt` and `temperature` (0–2, `None` → `DEFAULT_TEMPERATURE` 0.1) are used by LLM model agents only. `model_config = ConfigDict(protected_namespaces=())` because of the `model_` prefix.
 - `ExecutionRequest {data_sources, user_question, agents}`
 - `SingleAgentRequest {agent, data_sources, input, user_question}`
 
@@ -56,7 +56,7 @@ The browser builds these in `configmodel.js` (`requestAgent`, `requestDataSource
 ## The bus and the full pipeline (`execute_pipeline`)
 
 1. `MessageBus` keeps `subscribers` (topic → agents), `datasource_subscribers`, the last message per topic, and a `message_queue`. Topics are normalized (`lower().strip()`).
-2. `prepare_data_sources` sets each PDF data source's content to its `<documents>` block. Subscriptions are made in request order: agents on `subscribe_topic`; active data sources on `first_topic` and `next_topic`; passive data sources on `subscribe_topic`. PDF data sources never subscribe.
+2. `prepare_data_sources` sets each PDF data source's content to its `<document>` blocks. Subscriptions are made in request order: agents on `subscribe_topic`; active data sources on `first_topic` and `next_topic`; passive data sources on `subscribe_topic`. PDF data sources never subscribe.
 3. `START` is published with `user_question`, or `"System initialized"` when it is empty. The UI always sends an empty question, so `{{question}}` is empty in 2.0; see DECISIONS.md.
 4. The queue is processed in order, up to `max_events = 200` messages. For each message, **data sources react first, then the agents** subscribed to the topic, sequentially in request order. An agent that publishes appends to the queue.
 5. **Loop guard without active data sources**: each topic is processed once. A later message on an already processed topic only reaches passive data sources with `append_content`, and never re-triggers agents. With an active data source, every message is processed (row loops need it), bounded by `max_events`.
@@ -66,15 +66,16 @@ The browser builds these in `configmodel.js` (`requestAgent`, `requestDataSource
 
 - **Passive** (`update_passive_datasource`): content is replaced by the message, or appended with `append_content` (newline-separated). With `split_last_line`, only the message's last line is used. Emits `datasource_updated` with the new content.
 - **Active CSV dispatcher**: the content is parsed once per run (`parse_csv_rows`, first line = headers). A message on `first_topic` sets the cursor to row 0; one on `next_topic` advances it. The row is published to `publish_topic` formatted as `* field: value` lines (`datasource_dispatched`, then `message_published`). Past the end it emits `datasource_exhausted`.
-- **PDF** (`documents.py`, mirroring VP Studio's `vp/server/vp_studio/sources.py`): the browser sends each file to `POST /extract`, which extracts the text with pypdf (TXT/MD files are decoded) and tidies it. A file without text (a scanned PDF) or of another type is refused with a message; a document longer than `MAX_SOURCE_CHARS` (120 000 characters, ~30k tokens) is cut and marked `truncated`. The browser keeps only the text. At run time `source_block` turns the source's documents into one block, each document keeping a fair share of `MAX_SOURCE_CHARS`:
+- **PDF** (`documents.py`, mirroring VP Studio's `vp/server/vp_studio/sources.py`): the browser sends each file to `POST /extract`, which extracts the text with pypdf (TXT/MD files are decoded) and tidies it. A file without text (a scanned PDF) or of another type is refused with a message; a document longer than `MAX_SOURCE_CHARS` (120 000 characters, ~30k tokens) is cut and marked `truncated`. The browser keeps only the text. At run time `document_blocks` turns the source's documents into one block per document, one after the other, each document keeping a fair share of `MAX_SOURCE_CHARS`:
   ```
-  <documents>
   <document name="file.pdf">
   …extracted text…
   </document>
-  </documents>
+  <document name="notes.txt">
+  …extracted text…
+  </document>
   ```
-  That block is the source's content, so `{{label}}` injects it. The pdf source takes no part in the bus.
+  That text is the source's content, so `{{label}}` injects it. There is no wrapper: the prompt adds its own, e.g. `<documents>\n{{label}}\n</documents>`, as it does for any other injected text. The pdf source takes no part in the bus.
 - Data source **labels are template variables** for every agent (`{{label}}`, case-insensitive). `template_values` is rebuilt for each agent call from `request.data_sources`, whose objects are updated in place: passive updates replace or append the content, and an active source holds its current row. Agents triggered later in the same run therefore see the updated content.
 
 ### Single agent run (`execute_single_agent`)
@@ -100,9 +101,10 @@ The template values are `{input, question, <data source labels>}`. `input` and `
 
 `resolve_model_spec` uses the browser's `model_spec`. Without one (1.x request, or a key missing from the browser's model list), the `model` name is internal, and it is NER if it is one of `LEGACY_NER_MODELS`, LLM otherwise.
 
-- **external** (LLM only): `await llm_gateway.chat(provider, name, [{role:user, content: prompt}], temperature=0.1)`.
+- **System prompt and temperature** (LLMs): `system_prompt` is rendered like the prompt; when it is empty (after trimming) none is sent. The temperature is the agent's, or `DEFAULT_TEMPERATURE` (0.1).
+- **external** (LLM only): `await llm_gateway.chat(provider, name, [{role:system, content: system} if any, {role:user, content: prompt}], temperature=…)`.
 - **internal NER**: transformers `pipeline("ner", aggregation_strategy="simple")`, cached per model, downloaded on first use. The text is the rendered prompt (empty → input). Output JSON `{text, entities:[{text, entity_type, start, end, score}]}`, which is what the NER view and `ner2prolog` read.
-- **internal LLM**: `langchain_community.llms.Ollama(model, temperature=0.1, base_url=OLLAMA_BASE_URL).invoke`, run with `asyncio.to_thread` so the event stream keeps flowing. `OLLAMA_BASE_URL` defaults to `http://localhost:11434`.
+- **internal LLM**: `langchain_community.llms.Ollama(model, temperature, base_url=OLLAMA_BASE_URL, system=system or None).invoke` (`get_llm`; no system prompt leaves the model's own default in place, an empty string would replace it), run with `asyncio.to_thread` so the event stream keeps flowing. `OLLAMA_BASE_URL` defaults to `http://localhost:11434`.
 
 ## External model gateway (`llm_gateway.py`)
 
