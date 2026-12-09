@@ -863,7 +863,10 @@ async def root():
 def platform():
     """Public: whether this deployment runs inside the Mundorum platform, where
     the page signs in with the platform's shared auth module before any API call."""
-    return {"auth": PLATFORM_MODE, "app": "agents", "authScript": "/static/common/auth.js"}
+    return {"auth": PLATFORM_MODE, "app": "agents", "authScript": "/static/common/auth.js",
+            # Save/Load go to the platform database through this (relative)
+            # path, served by the platform itself, not by this app.
+            "configsApi": "api/configs/" if PLATFORM_MODE else None}
 
 @app.get("/environment", dependencies=api_auth)
 def environment():

@@ -59,6 +59,11 @@ Keys are version labels in chain order (oldest first). A label repeated in a bra
 | `pubsub-agents:config:<id>` | a configuration document (with `results`) |
 | `pubsub-agents:current` | id of the config to reopen on load |
 | `pubsub-agents:env` | `{models: [...]}`: this browser's model list (absent = server defaults) |
+| `pubsub-agents:pending` | platform only: `[id]`, configurations saved here and not yet sent to the platform |
+| `pubsub-agents:platform` | platform only: `{id: summary}`, the platform copy each local copy is based on (its `revision`); see FRONTEND.md, *Platform storage* |
+| `pubsub-agents:after-signin` | sessionStorage, platform only: the query to restore after Google's sign-in redirect |
+
+Inside the platform the database holds the same configuration document, unchanged (column `document`, jsonb, which does not keep key order), with owner, sharing and revision kept beside it.
 
 ## 1.x configuration (import only)
 

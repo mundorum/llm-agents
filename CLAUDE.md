@@ -25,6 +25,7 @@ Pub/Sub Multi-Agent System, **system version 2.0**. A FastAPI server runs a publ
 - `database.py`, `db_extensions.py`, `embeddings.py`, `parser.py`: DuckDB medical database for SQL agents (built lazily).
 - `static/index.html`: shell; loads CDN libraries and `static/js/app.js` as an ES module. There is no build step.
 - `static/js/configmodel.js`: pure logic, no Vue: config format, migration, local storage, versioning, request building. Its header comment is the format reference.
+- `static/js/platformstore.js`: platform only: client of the platform's configuration API (Save/Load in its database) and the pending/known bookkeeping. No Vue.
 - `static/js/app.js`: the Vue app: store, actions, components, templates, startup.
 - `static/tokens.css` (Mundorum palette, from the platform) and `static/app.css` (layout and components).
 - `secrets/`: API key files, gitignored except its README. Never read, print or commit them.
@@ -37,6 +38,7 @@ Pub/Sub Multi-Agent System, **system version 2.0**. A FastAPI server runs a publ
 - **Topics are case-insensitive** on both sides (`lower().strip()`); compare normalized values only.
 - **Agent kind ≠ model.** `kind` is model|sql|prolog|ner2prolog. Only `model` agents use the model list. Keep the 1.x fallbacks: `model: "SQL"|"PROLOG"|"NER2PROLOG"` without `kind`, and model names without `model_spec`.
 - **All saving goes through `saveCurrent()`** in app.js. Autosave (no `announce`) must skip an untouched New Config (`isPristine()`). `createVersion` writes the previous version from memory, not from storage.
+- **Inside the platform, local storage is still written first**; `saveCurrent` only marks the config pending and `syncNow` sends it. Never send someone else's configuration (`canEdit(id)` false): their changes stay local until *Save as my copy*. The configuration API (`api/configs/`) is served by the platform's Django app, not by `server.py`. See FRONTEND.md, *Platform storage*.
 - **No `window.confirm/alert/prompt`**: they fail silently in the HF Space iframe. Use `await ask(message, okLabel)`.
 - **API keys never reach the browser.** `/environment` only reports `configured: true/false` per provider.
 - **Relative URLs, calls through `api()`.** The page runs at `/` (HF) and at `/agents/` (Mundorum platform), so write `fetch`-style URLs as `environment`, `execute`, `static/...`, never `/environment`, and call the server with `api()` (it adds the platform token). A new endpoint that touches data or models gets `dependencies=api_auth`, and must be added to `API_PATHS` in the platform's `agents/server/agents_app/views.py`.

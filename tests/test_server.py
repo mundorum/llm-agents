@@ -86,7 +86,7 @@ assert any(e['type'] == 'agent_completed' for e in ev)
 assert not any(e.get('datasource') == 'paper' for e in ev), [e for e in ev if e.get('datasource') == 'paper']
 
 # standalone (the test server sets no platform variables): no sign-in, no service key
-assert c.get('/platform').json() == {"auth": False, "app": "agents", "authScript": "/static/common/auth.js"}
+assert c.get('/platform').json() == {"auth": False, "app": "agents", "authScript": "/static/common/auth.js", "configsApi": None}
 assert c.get('/environment').status_code == 200
 
 # Mundorum platform: with AGENTS_API_KEY, the API needs the proxy's bearer key;

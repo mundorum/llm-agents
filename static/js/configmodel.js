@@ -338,6 +338,8 @@ export const storage = {
     if (prev && prev.nextVersion === id) { prev.nextVersion = next ? next.id : null; this.save(prev); }
     if (next && next.previousVersion === id) { next.previousVersion = prev ? prev.id : null; this.save(next); }
   },
+  /* Delete the local copy only, links untouched (platform cache). */
+  drop(id) { localStorage.removeItem(CONFIG_PREFIX + id); },
   getCurrentId() { return localStorage.getItem(KEY_CURRENT); },
   setCurrentId(id) { localStorage.setItem(KEY_CURRENT, id); },
   loadEnv() {

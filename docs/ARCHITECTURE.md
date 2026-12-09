@@ -21,7 +21,7 @@ Browser (Vue 3, static/js)                         Server (FastAPI, server.py)
                                                         └──────────────────────────────┘
 ```
 
-- The **browser owns the configuration**: blocks, layout, versions and results live in memory and in `localStorage`. The server is stateless between requests, except caches: NER pipelines, the DuckDB connection, and the process-wide Prolog engine.
+- The **browser owns the configuration**: blocks, layout, versions and results live in memory and in `localStorage` (inside the Mundorum platform, also in the platform's database; see *Mundorum platform*). The server is stateless between requests, except caches: NER pipelines, the DuckDB connection, and the process-wide Prolog engine.
 - Each run sends the **whole relevant configuration** (agents and data sources) to the server. The server streams back events, and the browser applies them.
 - Views (textual, NER, log) exist only in the browser. The server knows nothing about them: a view shows the messages published on its subscribe topic.
 
@@ -31,7 +31,7 @@ Browser (Vue 3, static/js)                         Server (FastAPI, server.py)
 |---|---|
 | `GET /` | `static/index.html` |
 | `GET /static/...` | static files |
-| `GET /platform` | `{auth, app: "agents", authScript}`: whether the page must sign in with the Mundorum platform first (see *Mundorum platform*). Public |
+| `GET /platform` | `{auth, app: "agents", authScript, configsApi}`: whether the page must sign in with the Mundorum platform first, and where Save/Load go there (`"api/configs/"`, served by the platform, not by this app; `null` standalone). See *Mundorum platform*. Public |
 | `GET /environment` | `{systemVersion, defaultModels, providers:[{name,label,configured}]}`; never keys |
 | `POST /execute` | full pipeline; body `ExecutionRequest`; SSE response |
 | `POST /execute/agent` | one agent alone; body `SingleAgentRequest`; SSE response |
@@ -171,7 +171,17 @@ browser ─▶ platform Django server: /agents/<path> ─▶ agents container :7
 
 - **Sign-in.** The page always calls `GET platform` first. With `auth: true` it loads the platform's `/static/common/auth.js` (the module VP Studio uses) and Google's GSI script, and calls `initAuth({app: 'agents'})`. Signed out, it shows a sign-in screen; Google's callback returns to `/agents/?auth_token=…`. Signed in, every API call goes through `apiFetch`, which adds `Authorization: Token <token>`; the platform's proxy (`agents/server/agents_app/views.py` there) checks it and replaces it with the service key. See FRONTEND.md, *Mundorum platform*.
 - **Relative URLs.** The page and its requests use relative URLs (`static/…`, `environment`, `execute`, …), so they resolve under `/` standalone and under `/agents/` in the platform. Never write an absolute `/path` for this app's own resources; the only absolute URL is the platform's auth module.
-- **Storage** is unchanged: configurations stay in the browser's local storage (the platform's origin, keys prefixed `pubsub-agents:`).
+- **Storage in the platform database.** With `configsApi` set, *Save Config* and *Load Config* use the platform's `/agents/api/configs/` (Django app `agents_app` there, table `agents_agentconfig`; this app's server is not involved and stays stateless). Each configuration has an owner and is private until shared (`is_public`), as noid's scenes. Only its owner, or a manager for a shared one, may change, delete or share it; others save their own copy, a new version linked to it. Results are kept, so a shared configuration shows its owner's last run. Local storage stays the working copy and cache; see FRONTEND.md, *Platform storage*, and DECISIONS.md 24.
+
+  | Platform API (`<configsApi>` relative to `/agents/`) | |
+  |---|---|
+  | `GET` | `{configs: [summary]}`: yours and the shared ones |
+  | `GET <id>/` | `{config: summary, document}`; 404 when not visible |
+  | `PUT <id>/` `{document, revision}` | create (owner = you), or update when `revision` is the stored one → `{config}`; 409 `{detail, config}` when changed since; 403 when someone else's shared one; 409 without `config` when the id belongs to someone's private one |
+  | `DELETE <id>/` | relinks the neighbouring versions (no new revision) → 204 |
+  | `POST <id>/share/` `{public}` | → `{config}` |
+
+  `summary` = `{id, title, version, description, previousVersion, nextVersion, createdAt, updatedAt, owner: {name, email}, isPublic, mine, canEdit, revision}`.
 - **Not yet shared with the platform:** its LLM gateway (`server/llm/`, with usage logging and per-user limits). This app keeps its own `llm_gateway.py`, which reads the same key files.
 - **Updating the platform.** Commit and push here, to both remotes (DEVELOPMENT.md, *Deploying*), then in the platform: `cd agents/app && git pull`, and commit the moved submodule pointer there.
 

@@ -4,6 +4,7 @@
  * Config format, storage and versioning live in configmodel.js.
  */
 import * as M from './configmodel.js';
+import { createPlatformStore, tracking, PlatformError, canonicalJson } from './platformstore.js';
 
 const { createApp, reactive, computed, watch, nextTick, onMounted, provide, inject, ref } = Vue;
 
@@ -27,7 +28,12 @@ const app = reactive({
   // Mundorum platform sign-in (see platformSignIn). state: checking | open
   // (standalone, no sign-in) | signin (button shown) | ok (signed in)
   auth: { state: 'checking', user: null, error: '' },
+  // Configurations in the platform database (see "platform storage"); off
+  // standalone. list: last GET of the summaries; known: id → summary of the
+  // server copy this browser's copy is based on; pending: ids not sent yet.
+  remote: { on: false, list: [], known: {}, pending: [], syncing: false, error: '' },
 });
+const remote = app.remote;
 
 let lastSavedSignature = null;
 let pristineSignature = null;   // content of the fresh config as created
@@ -39,6 +45,7 @@ let ready = false;          // no saving until the startup config is in place
    auth module (/static/common/auth.js, the same one VP Studio uses). It is
    loaded only when GET platform says so; standalone (HuggingFace) it is null. */
 let authModule = null;
+let platformInfo = {};      // GET platform's answer; {} standalone
 const AFTER_SIGNIN_KEY = 'pubsub-agents:after-signin';
 
 /* Every call to this app's API. URLs are relative: the page is served at /
@@ -73,6 +80,7 @@ async function platformSignIn() {
     if (response.ok) platform = await response.json();
   } catch { /* an older server without /platform: standalone */ }
   if (!platform.auth) { app.auth.state = 'open'; return true; }
+  platformInfo = platform;
 
   const appKey = platform.app || 'agents';
   loadScript('https://accounts.google.com/gsi/client');
@@ -131,11 +139,12 @@ function readFileText(file) {
 }
 
 /* In-page confirmation (window.confirm is blocked in sandboxed iframes such as
-   a HuggingFace Space without allow-modals). Resolves true or false. */
-function ask(message, okLabel = 'Delete') {
+   a HuggingFace Space without allow-modals). Resolves true or false, or
+   'alt' for the optional third button (altLabel). danger: red OK button. */
+function ask(message, okLabel = 'Delete', { altLabel = null, danger = true } = {}) {
   return new Promise(resolve => {
     if (app.ask) app.ask.resolve(false);
-    app.ask = { message, okLabel, resolve };
+    app.ask = { message, okLabel, altLabel, danger, resolve };
   });
 }
 function answerAsk(value) {
@@ -164,15 +173,23 @@ function saveCurrent({ announce = false } = {}) {
   const doc = M.toDocument(app.cfg, { results: true });
   const signature = JSON.stringify({ ...doc, updatedAt: null });
   try {
+    let wrote = false;
     if (signature !== lastSavedSignature || !M.storage.has(app.cfg.id)) {
       app.cfg.updatedAt = doc.updatedAt = new Date().toISOString();
       M.storage.save(doc);
       lastSavedSignature = signature;
       app.lastSaved = new Date();
+      wrote = true;
     }
     app.fresh = false;
     M.storage.setCurrentId(app.cfg.id);
-    if (announce) toast(`Saved "${app.cfg.title}" v${app.cfg.version} to local storage`, 'success');
+    // Inside the platform: send it there soon (someone else's shared
+    // configuration is never sent; changes to it stay in this browser).
+    if (store && canEdit(app.cfg.id) && (wrote || (announce && !remote.known[app.cfg.id]))) {
+      setPending(app.cfg.id, true);
+      if (!announce) scheduleSync();
+    }
+    if (announce && !store) toast(`Saved "${app.cfg.title}" v${app.cfg.version} to local storage`, 'success');
     return true;
   } catch (e) {
     const full = e && (e.name === 'QuotaExceededError' || e.code === 22);
@@ -191,12 +208,256 @@ function setConfig(cfg, { fresh = false } = {}) {
   lastSavedSignature = JSON.stringify({ ...M.toDocument(cfg, { results: true }), updatedAt: null });
 }
 
-function openStored(id) {
-  const doc = M.storage.load(id);
-  if (!doc) { toast('That configuration is no longer in local storage.', 'error'); return false; }
+async function openStored(id, { quiet = false } = {}) {
+  const doc = store ? await freshDocument(id) : M.storage.load(id);
+  if (!doc) {
+    if (!quiet) toast(store ? 'That configuration is no longer available.' : 'That configuration is no longer in local storage.', 'error');
+    return false;
+  }
   setConfig(M.fromDocument(doc));
   M.storage.setCurrentId(id);
   return true;
+}
+
+/* ── platform storage ────────────────────────────────────────────────────
+   Inside the Mundorum platform (GET platform gives configsApi), Save and
+   Load use the platform database; platformstore.js has the API. Local
+   storage remains the working copy: saveCurrent writes it and marks the
+   config pending; syncNow sends pending configs (debounced, at Save, and at
+   the next visit when the page closed first). Rules:
+   - a local copy is used as long as the server copy it came from is the
+     stored one (same revision); otherwise the server copy is fetched;
+   - someone else's shared configuration is never sent: Save makes your own
+     copy, a new version linked to it (forkDocument);
+   - a config changed elsewhere since its local copy was made (409) asks:
+     keep mine as a new version, or load the stored copy. */
+
+let store = null;
+let syncPromise = null, syncAgain = false, syncTimer = null;
+const blocked = new Set();   // pending ids not retried automatically (asked, or refused)
+let leaving = false;         // page hidden: requests may outlive it (keepalive)
+let conflictAsked = false;   // a conflict was put to the user (its outcome has its own message)
+
+const listed = id => remote.list.find(s => s.id === id);
+const isPending = id => remote.pending.includes(id);
+/* False only for someone else's configuration we may not change. */
+function canEdit(id) {
+  const s = remote.known[id] || listed(id);
+  return !s || s.canEdit;
+}
+function setKnown(id, summary) {
+  if (summary) remote.known[id] = summary; else delete remote.known[id];
+  tracking.setKnown(remote.known);
+}
+function setPending(id, on) {
+  if (on === isPending(id)) return;
+  remote.pending = on ? [...remote.pending, id] : remote.pending.filter(p => p !== id);
+  tracking.setPending(remote.pending);
+}
+function putListed(summary) {
+  remote.list = [summary, ...remote.list.filter(s => s.id !== summary.id)];
+}
+const currentId = () => (ready ? app.cfg.id : M.storage.getCurrentId());
+
+function cacheDocument(doc) {
+  try { M.storage.save(doc); } catch { /* local storage full: the platform keeps it */ }
+}
+
+/* Every configuration this user can open: the platform's, plus those only
+   in this browser (local: true). Newest first, like storage.list(). */
+function allSummaries() {
+  const local = M.storage.list();
+  if (!store) return local;
+  const byId = new Map(remote.list.map(s => [s.id, s]));
+  for (const s of local) {
+    const server = byId.get(s.id);
+    if (server && !isPending(s.id)) continue;
+    const k = remote.known[s.id];
+    byId.set(s.id, { ...(server || {}), ...s, local: !server,
+                     ...(server ? {} : k ? { owner: k.owner, mine: k.mine, canEdit: k.canEdit, isPublic: k.isPublic }
+                                         : { mine: true, canEdit: true, isPublic: false }) });
+  }
+  return [...byId.values()].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+}
+
+async function refreshRemote() {
+  if (!store) return false;
+  try {
+    remote.list = await store.list();
+    remote.error = '';
+  } catch (e) {
+    remote.error = e.message;
+    return false;
+  }
+  // Rights may have changed (shared, unshared); the revision stays the one
+  // the local copy is based on. Gone from the platform: forget the copy.
+  for (const [id, k] of Object.entries(remote.known)) {
+    const s = listed(id);
+    if (s) remote.known[id] = { ...s, revision: k.revision };
+    else if (!isPending(id)) {
+      delete remote.known[id];
+      if (id !== currentId()) M.storage.remove(id);
+    }
+  }
+  tracking.setKnown(remote.known);
+  return true;
+}
+
+/* The freshest copy of a configuration, cached in local storage. */
+async function freshDocument(id) {
+  const local = M.storage.load(id);
+  if (isPending(id)) return local;
+  const known = remote.known[id];
+  if (local && !known) return local;                   // only in this browser
+  if (local && listed(id)?.revision === known.revision) return local;
+  try {
+    const stored = await store.get(id);
+    if (!stored) {
+      if (known) { setKnown(id, null); remote.list = remote.list.filter(s => s.id !== id); M.storage.remove(id); }
+      return null;
+    }
+    cacheDocument(stored.document);
+    setKnown(id, stored.config);
+    putListed(stored.config);
+    return stored.document;
+  } catch (e) {
+    toast(`Could not reach the platform: ${e.message}`, 'error');
+    return local;
+  }
+}
+
+/* Put the stored copy in place of this browser's copy. */
+function adoptStored(id, { config, document }) {
+  cacheDocument(document);
+  setKnown(id, config);
+  putListed(config);
+  setPending(id, false);
+  blocked.delete(id);
+  if (ready && app.cfg.id === id) setConfig(M.fromDocument(document));
+}
+
+/* Move this browser's copy of `id` to a new id of its own. asVersion: a new
+   version linked to `id` (previousVersion), with the next free label.
+   The old id's local copy is dropped (it is not ours to keep). */
+function forkDocument(id, { asVersion }) {
+  const doc = M.storage.load(id);
+  const now = new Date().toISOString();
+  const copy = { ...doc, id: M.newConfigId(), createdAt: now, updatedAt: now, nextVersion: null };
+  if (asVersion) {
+    copy.previousVersion = id;
+    copy.version = M.suggestNextVersion(doc.version, new Set(M.versionFamily(id, allSummaries()).map(s => s.version)));
+  }
+  M.storage.save(copy);
+  M.storage.drop(id);
+  setKnown(id, null);
+  setPending(id, false);
+  blocked.delete(id);
+  setPending(copy.id, true);
+  if (ready && app.cfg.id === id) {
+    Object.assign(app.cfg, { id: copy.id, version: copy.version, previousVersion: copy.previousVersion,
+                             nextVersion: null, createdAt: now, updatedAt: now });
+    lastSavedSignature = null;   // newer edits in memory get saved next time
+  }
+  if (M.storage.getCurrentId() === id) M.storage.setCurrentId(copy.id);
+  return copy;
+}
+
+function scheduleSync(delay = 1500) {
+  if (!store) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(() => syncNow(), delay);
+}
+
+/* Send the pending configurations. Resolves true when all were sent. */
+function syncNow() {
+  if (!store) return Promise.resolve(true);
+  clearTimeout(syncTimer);
+  if (syncPromise) { syncAgain = true; return syncPromise; }
+  syncPromise = (async () => {
+    remote.syncing = true;
+    let ok = true;
+    try {
+      do { syncAgain = false; ok = await pushPending(); } while (syncAgain);
+    } finally {
+      remote.syncing = false;
+      syncPromise = null;
+    }
+    return ok;
+  })();
+  return syncPromise;
+}
+
+async function pushPending() {
+  let ok = true;
+  for (const id of [...remote.pending]) {
+    if (blocked.has(id)) { ok = false; continue; }
+    const doc = M.storage.load(id);
+    if (!doc) { setPending(id, false); continue; }
+    try {
+      const { config } = await store.put(doc, remote.known[id]?.revision ?? null, { keepalive: leaving });
+      setKnown(id, config);
+      putListed(config);
+      setPending(id, false);
+      remote.error = '';
+    } catch (e) {
+      ok = false;
+      if (!(e instanceof PlatformError) || e.status >= 500) {
+        remote.error = e.message;   // unreachable: stays pending, tried again later
+        return false;
+      }
+      if (e.status === 409 && e.body.config) {
+        await resolveConflict(id, doc);
+      } else if (e.status === 403 || e.status === 409) {
+        // Someone else's (shared: 403) or an id taken by a private one (409).
+        const copy = forkDocument(id, { asVersion: e.status === 403 });
+        toast(e.status === 403 ? `"${doc.title}" belongs to someone else: saved as your own copy, v${copy.version}`
+                               : `"${doc.title}" got a new id: its id was already in use`, 'info');
+        syncAgain = true;
+      } else {
+        blocked.add(id);
+        remote.error = e.message;
+        toast(`"${doc.title}" was not saved to the platform: ${e.message}`, 'error');
+      }
+    }
+  }
+  return ok;
+}
+
+async function resolveConflict(id, doc) {
+  let stored = null;
+  try { stored = await store.get(id); } catch { /* unreachable */ }
+  if (!stored) { blocked.add(id); return; }
+  // Same content (e.g. a save sent as the page closed, whose answer never
+  // arrived): nothing to ask.
+  const signature = d => canonicalJson({ ...d, updatedAt: null });
+  if (signature(stored.document) === signature(doc)) { adoptStored(id, stored); return; }
+  const by = stored.config.mine ? '' : ` by ${stored.config.owner?.name || 'a manager'}`;
+  const answer = await ask(
+    `"${doc.title}" v${doc.version} was changed on the platform${by} (${fmtDate(stored.config.updatedAt)}) ` +
+    'after the copy in this browser was made.\nKeep your changes as a new version, or replace them with the stored copy?',
+    'Keep mine as a new version', { altLabel: 'Load the stored copy', danger: false });
+  conflictAsked = true;
+  if (answer === true) {
+    const copy = forkDocument(id, { asVersion: true });
+    adoptStored(id, stored);
+    toast(`Your changes are now v${copy.version}`, 'success');
+    syncAgain = true;
+  } else if (answer === 'alt') {
+    adoptStored(id, stored);
+    toast(`Loaded the stored copy of "${stored.config.title}" v${stored.config.version}`, 'success');
+  } else {
+    blocked.add(id);   // stays pending: asked again at the next Save or visit
+  }
+}
+
+async function startPlatformStorage() {
+  if (!platformInfo.configsApi) return;
+  store = createPlatformStore(api, platformInfo.configsApi);
+  remote.on = true;
+  remote.known = tracking.known();
+  remote.pending = [...tracking.pending()];
+  if (await refreshRemote()) await syncNow();
+  else toast(`Could not reach the platform's configurations: ${remote.error}. Working in this browser for now.`, 'error');
 }
 
 /* ── config actions ──────────────────────────────────────────────────── */
@@ -209,27 +470,87 @@ const actions = {
     toast(`New configuration "${app.cfg.title}"`, 'success');
   },
 
-  save() { saveCurrent({ announce: true }); },
+  async save() {
+    if (store && !canEdit(app.cfg.id)) return actions.saveAsCopy();
+    if (!saveCurrent({ announce: true }) || !store) return;
+    const { id, title, version } = app.cfg;
+    blocked.delete(id);
+    conflictAsked = false;
+    await syncNow();
+    if (conflictAsked) return;
+    if (!isPending(app.cfg.id)) toast(`Saved "${title}" v${app.cfg.version} to the platform`, 'success');
+    else toast(`"${title}" v${version} is saved in this browser, not yet on the platform` +
+               (remote.error ? `: ${remote.error}` : ''), 'error');
+  },
+
+  /* Platform: someone else's shared configuration becomes a new version of
+     your own, linked to it; theirs stays as it is. */
+  async saveAsCopy() {
+    if (app.running) return;
+    const owner = remote.known[app.cfg.id]?.owner?.name || 'someone else';
+    saveCurrent();
+    let copy;
+    try { copy = forkDocument(app.cfg.id, { asVersion: true }); } catch (e) {
+      toast(`Could not save the copy: ${e.message}`, 'error');
+      return;
+    }
+    saveCurrent();
+    await syncNow();
+    toast(`Saved as your own copy, v${copy.version}; the original by ${owner} is unchanged`, 'success');
+  },
 
   openLoad() {
     saveCurrent();
     app.modal = 'load';
+    if (store) refreshRemote();
   },
 
-  loadStored(id) {
+  async loadStored(id) {
     if (app.running) return;
     saveCurrent();
-    if (openStored(id)) {
+    if (await openStored(id)) {
       app.modal = null;
       toast(`Loaded "${app.cfg.title}" v${app.cfg.version}`, 'success');
     }
   },
 
+  /* Platform: share with every user, or make private again. */
+  async toggleShare(summary) {
+    try {
+      const config = await store.share(summary.id, !summary.isPublic);
+      putListed(config);
+      const k = remote.known[summary.id];
+      if (k) setKnown(summary.id, { ...config, revision: k.revision });
+      toast(config.isPublic ? `"${config.title}" v${config.version} is shared with every user`
+                            : `"${config.title}" v${config.version} is private again`, 'success');
+    } catch (e) {
+      toast(e.message, 'error');
+    }
+  },
+
+  /* Platform: configurations kept only in this browser (from before the
+     platform stored them) are sent there. */
+  async uploadLocal(summaries) {
+    for (const s of summaries) { blocked.delete(s.id); setPending(s.id, true); }
+    const ok = await syncNow();
+    toast(ok ? `Sent ${summaries.length} configuration(s) to the platform`
+             : `Some configurations were not sent${remote.error ? `: ${remote.error}` : ''}`, ok ? 'success' : 'error');
+  },
+
   async deleteStored(summary) {
     const isCurrent = summary.id === app.cfg.id;
-    const msg = `Delete "${summary.title}" v${summary.version} from local storage?` +
+    const onServer = !!(store && (listed(summary.id) || remote.known[summary.id]));
+    const msg = `Delete "${summary.title}" v${summary.version} ${onServer ? 'from the platform' : 'from local storage'}?` +
+                (onServer && summary.isPublic ? '\nIt is shared: other users will lose it too.' : '') +
                 (isCurrent ? '\nIt is the configuration open now; a new one will be started.' : '');
     if (!(await ask(msg))) return;
+    if (onServer) {
+      try { await store.remove(summary.id); } catch (e) { toast(e.message, 'error'); return; }
+      remote.list = remote.list.filter(s => s.id !== summary.id);
+      setKnown(summary.id, null);
+    }
+    if (store) { setPending(summary.id, false); blocked.delete(summary.id); }
+    // The platform relinked the neighbours too, without a new revision.
     M.storage.remove(summary.id);
     if (isCurrent) {
       setConfig(M.newConfig(), { fresh: true });
@@ -254,11 +575,14 @@ const actions = {
     }
   },
 
-  exportConfig({ pkg, results }) {
+  async exportConfig({ pkg, results }) {
     if (pkg) {
       saveCurrent();
-      const family = M.versionFamily(app.cfg.id).map(s => M.storage.load(s.id)).filter(Boolean)
-        .map(doc => (results ? doc : M.toDocument(M.fromDocument(doc), { results: false })));
+      const family = [];
+      for (const s of M.versionFamily(app.cfg.id, allSummaries())) {
+        const doc = store ? await freshDocument(s.id) : M.storage.load(s.id);
+        if (doc) family.push(results ? doc : M.toDocument(M.fromDocument(doc), { results: false }));
+      }
       M.downloadJson(M.buildVersionPackage(family), M.packageFileName(app.cfg));
       toast(`Exported ${family.length} version(s)`, 'success');
     } else {
@@ -276,11 +600,18 @@ const actions = {
     const oldDoc = M.toDocument(app.cfg, { results: true });
     oldDoc.updatedAt = new Date().toISOString();
     oldDoc.nextVersion = newId;
-    try { M.storage.save(oldDoc); } catch (e) {
-      const full = e && (e.name === 'QuotaExceededError' || e.code === 22);
-      toast(full ? 'Local storage is full: export your configuration and delete old ones (Load Config).'
-                 : `Could not store the version: ${e.message}`, 'error');
-      return false;
+    if (store && !canEdit(oldDoc.id)) {
+      // Someone else's: theirs stays as stored; the new version is our copy.
+      M.storage.drop(oldDoc.id);
+      setKnown(oldDoc.id, null);
+    } else {
+      try { M.storage.save(oldDoc); } catch (e) {
+        const full = e && (e.name === 'QuotaExceededError' || e.code === 22);
+        toast(full ? 'Local storage is full: export your configuration and delete old ones (Load Config).'
+                   : `Could not store the version: ${e.message}`, 'error');
+        return false;
+      }
+      if (store) setPending(oldDoc.id, true);
     }
     const previous = app.cfg.version;
     const now = new Date().toISOString();
@@ -525,13 +856,17 @@ async function importParsed(json, fallbackTitle, { confirmReplace }) {
     const existing = parsed.configs.filter(c => M.storage.has(c.id));
     if (confirmReplace && existing.length &&
         !(await ask(`${existing.length} of the ${parsed.configs.length} versions in this package are already in local storage. Replace them?`, 'Replace'))) return;
-    for (const c of parsed.configs) M.storage.save(M.toDocument(c, { results: true }));
+    for (const c of parsed.configs) {
+      M.storage.save(M.toDocument(c, { results: true }));
+      if (store && canEdit(c.id)) setPending(c.id, true);
+    }
+    scheduleSync();
     // continue on the latest version: no successor inside the package
     const ids = new Set(parsed.configs.map(c => c.id));
     const heads = parsed.configs.filter(c => !c.nextVersion || !ids.has(c.nextVersion));
     const latest = (heads.length ? heads : parsed.configs)
       .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt))).pop();
-    openStored(latest.id);
+    await openStored(latest.id);
     toast(`Imported ${parsed.configs.length} version(s) of "${latest.title}"; opened v${latest.version}`, 'success');
     return;
   }
@@ -1045,15 +1380,31 @@ const Root = {
 
     /* Load dialog */
     const showOlder = ref(false);
-    const storedList = computed(() => {
-      void app.storedVersion; void app.modal; void app.lastSaved;   // refresh triggers
-      const all = M.storage.list();
-      return showOlder.value ? all : all.filter(s => !s.nextVersion || s.id === app.cfg.id);
+    const loadTab = ref('mine');   // platform: mine | shared
+    const summaries = computed(() => {
+      void app.storedVersion; void app.modal; void app.lastSaved; void remote.list; void remote.pending;   // refresh triggers
+      return allSummaries();
     });
+    // "Earlier": a later version exists that this user can see.
+    const hasLater = s => !!s.nextVersion && summaries.value.some(o => o.id === s.nextVersion);
+    const storedList = computed(() => {
+      let all = summaries.value;
+      if (remote.on) all = all.filter(s => (loadTab.value === 'shared') === (s.mine === false));
+      return showOlder.value ? all : all.filter(s => !hasLater(s) || s.id === app.cfg.id);
+    });
+    // Configurations from before the platform stored them: offered for upload.
+    const localOnly = computed(() => (remote.on
+      ? summaries.value.filter(s => s.local && !remote.known[s.id] && !isPending(s.id)) : []));
+    // Someone else's shared configuration open now: its owner's name.
+    const sharedBy = computed(() => {
+      const k = remote.on && remote.known[app.cfg.id];
+      return k && !k.canEdit ? (k.owner?.name || 'another user') : null;
+    });
+    const currentPending = computed(() => remote.on && remote.pending.includes(app.cfg.id));
 
     /* Version dialog */
     const versionDraft = ref('');
-    const familyLabels = () => new Set(M.versionFamily(app.cfg.id).map(s => s.version));
+    const familyLabels = () => new Set(M.versionFamily(app.cfg.id, summaries.value).map(s => s.version));
     const versionError = computed(() => {
       const label = versionDraft.value.trim();
       if (!label) return 'Enter a version label.';
@@ -1062,8 +1413,8 @@ const Root = {
     });
     const nextVersionTitle = computed(() => {
       void app.modal;
-      const next = app.cfg.nextVersion && M.storage.load(app.cfg.nextVersion);
-      return next ? next.version : null;
+      const next = app.cfg.nextVersion && summaries.value.find(s => s.id === app.cfg.nextVersion);
+      return next && !sharedBy.value ? next.version : null;
     });
     // An untouched New Config has nothing to store as a version.
     const pristine = computed(() => isPristine());
@@ -1079,7 +1430,7 @@ const Root = {
 
     /* Export dialog */
     const exportOpts = reactive({ pkg: false, results: false });
-    const familySize = computed(() => { void app.modal; return M.versionFamily(app.cfg.id).length || 1; });
+    const familySize = computed(() => M.versionFamily(app.cfg.id, summaries.value).length || 1);
 
     /* Environment dialog */
     const duplicateModelKeys = computed(() => {
@@ -1091,7 +1442,7 @@ const Root = {
     function startImport() { importInput.value?.click(); }
 
     return { app, a: actions, M, importInput, startImport, rowBlocks, visibleRows, hasAgents, hasLogView, rowClasses,
-             showOlder, storedList, fmtDate, versionDraft, versionError, nextVersionTitle, openVersionDialog, confirmVersion, pristine,
+             showOlder, storedList, loadTab, hasLater, localOnly, sharedBy, currentPending, fmtDate, versionDraft, versionError, nextVersionTitle, openVersionDialog, confirmVersion, pristine,
              exportOpts, familySize, duplicateModelKeys, providerLabel, answerAsk };
   },
   template: `
@@ -1114,6 +1465,7 @@ const Root = {
               title="Configuration description" aria-label="Configuration description"
               @click="app.showConfigMeta = !app.showConfigMeta"><i class="ti ti-info-circle"></i></button>
       <span class="version-chip" title="Configuration version"><i class="ti ti-git-branch"></i>v[[ app.cfg.version ]]</span>
+      <span v-if="sharedBy" class="chip shared-chip" :title="'Shared by ' + sharedBy + ': your changes stay in this browser; Save as my copy keeps them as your own version'"><i class="ti ti-users"></i>Shared by [[ sharedBy ]]</span>
       <button class="tb-btn ghost small" :disabled="!!app.running || pristine" @click="openVersionDialog"
               :title="pristine ? 'Nothing to version yet: change or save this new configuration first'
                                : 'Store this version and continue on a new version'"><i class="ti ti-versions"></i>New version</button>
@@ -1134,15 +1486,20 @@ const Root = {
     </div>
     <div class="tb-row toolbar">
       <button class="tb-btn ghost" :disabled="!!app.running" @click="a.newConfig()"><i class="ti ti-file-plus"></i>New Config</button>
-      <button class="tb-btn ghost" @click="a.save()" title="Save to this browser's local storage"><i class="ti ti-device-floppy"></i>Save Config</button>
-      <button class="tb-btn ghost" :disabled="!!app.running" @click="a.openLoad()" title="Load from this browser's local storage"><i class="ti ti-folder-open"></i>Load Config</button>
+      <button v-if="sharedBy" class="tb-btn ghost" :disabled="!!app.running" @click="a.saveAsCopy()"
+              :title="'Save as a new version of your own, linked to this one; the original by ' + sharedBy + ' stays unchanged'"><i class="ti ti-copy"></i>Save as my copy</button>
+      <button v-else class="tb-btn ghost" @click="a.save()" :title="app.remote.on ? 'Save to the platform' : 'Save to local storage in this browser'"><i class="ti ti-device-floppy"></i>Save Config</button>
+      <button class="tb-btn ghost" :disabled="!!app.running" @click="a.openLoad()" :title="app.remote.on ? 'Load yours or a shared one from the platform' : 'Load from local storage in this browser'"><i class="ti ti-folder-open"></i>Load Config</button>
       <span class="tb-divider"></span>
       <button class="tb-btn ghost" :disabled="!!app.running" @click="startImport" title="Import a configuration or version package file"><i class="ti ti-file-import"></i>Import Config</button>
       <input ref="importInput" type="file" accept=".json,application/json" hidden @change="a.importFile($event)">
       <button class="tb-btn ghost" @click="app.modal = 'export'" title="Export to a file"><i class="ti ti-file-export"></i>Export Config</button>
       <span class="tb-sep"></span>
       <span v-if="pristine" class="saved-note" title="A new, unchanged configuration is not saved automatically; Save Config stores it">Not saved</span>
-      <span v-else-if="app.lastSaved" class="saved-note" title="Saved in this browser's local storage">Saved [[ app.lastSaved.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}) ]]</span>
+      <span v-else-if="currentPending" class="saved-note" :class="{warn: !app.remote.syncing}"
+            :title="app.remote.error || 'Saved in this browser; it goes to the platform shortly'">[[ app.remote.syncing ? 'Saving…' : 'Not on the platform yet' ]]</span>
+      <span v-else-if="app.lastSaved" class="saved-note"
+            :title="sharedBy ? 'Saved in this browser only' : app.remote.on ? 'Saved to the platform' : 'Saved in local storage in this browser'">Saved [[ app.lastSaved.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}) ]]</span>
       <button class="tb-btn run-all" :disabled="!!app.running || !hasAgents" @click="a.runAll()" title="Run the whole publish/subscribe composition">
         <i class="ti" :class="app.running === 'all' ? 'ti-loader-2 spin' : 'ti-player-play'"></i>[[ app.running === 'all' ? 'Running…' : 'Run all' ]]
       </button>
@@ -1187,24 +1544,49 @@ const Root = {
         <button class="modal-close" @click="app.modal = null"><i class="ti ti-x"></i></button>
       </div>
       <div class="modal-body">
+        <div v-if="app.remote.on" class="lib-head">
+          <div class="seg">
+            <button :class="{active: loadTab === 'mine'}" @click="loadTab = 'mine'">Mine</button>
+            <button :class="{active: loadTab === 'shared'}" @click="loadTab = 'shared'">Shared with everyone</button>
+          </div>
+          <span v-if="app.remote.error" class="form-error small" :title="app.remote.error">Platform unreachable: showing this browser's copies</span>
+        </div>
+        <div v-if="app.remote.on && loadTab === 'mine' && localOnly.length" class="warn-box upload-box">
+          [[ localOnly.length ]] configuration(s) are only in this browser.
+          <button class="tb-btn small" @click="a.uploadLocal(localOnly)"><i class="ti ti-cloud-upload"></i>Send to the platform</button>
+        </div>
         <label class="check"><input type="checkbox" v-model="showOlder"> Show earlier versions</label>
         <table v-if="storedList.length" class="lib-table">
-          <thead><tr><th>Configuration</th><th>Version</th><th>Saved</th><th></th></tr></thead>
+          <thead><tr><th>Configuration</th><th>Version</th>
+            <th v-if="app.remote.on && loadTab === 'shared'">Owner</th>
+            <th v-if="app.remote.on && loadTab === 'mine'">Shared</th>
+            <th>Saved</th><th></th></tr></thead>
           <tbody>
             <tr v-for="s in storedList" :key="s.id" :class="{current: s.id === app.cfg.id}">
-              <td><div class="lib-name">[[ s.title ]] <span v-if="s.id === app.cfg.id" class="chip ok">open</span></div>
+              <td><div class="lib-name">[[ s.title ]] <span v-if="s.id === app.cfg.id" class="chip ok">open</span>
+                    <span v-if="app.remote.on && s.local" class="chip" :title="app.remote.pending.includes(s.id) ? 'Goes to the platform at the next save' : 'Only in this browser'">this browser</span></div>
                   <div v-if="s.description" class="muted small">[[ s.description.length > 140 ? s.description.slice(0, 140) + '…' : s.description ]]</div></td>
-              <td>v[[ s.version ]] <span v-if="s.nextVersion" class="chip" title="A later version exists">earlier</span></td>
+              <td>v[[ s.version ]] <span v-if="hasLater(s)" class="chip" title="A later version exists">earlier</span></td>
+              <td v-if="app.remote.on && loadTab === 'shared'" class="muted">[[ s.owner?.name || '?' ]]</td>
+              <td v-if="app.remote.on && loadTab === 'mine'">
+                <input v-if="!s.local" type="checkbox" class="toggle" :checked="s.isPublic" @change="a.toggleShare(s)"
+                       :title="s.isPublic ? 'Shared with every user: click to make it private' : 'Private: click to share it with every user'"
+                       :aria-label="'Share ' + s.title">
+                <span v-else class="muted small" title="Send it to the platform first">—</span>
+              </td>
               <td class="muted">[[ fmtDate(s.updatedAt) ]]</td>
               <td class="actions">
                 <button class="tb-btn small" :disabled="s.id === app.cfg.id" @click="a.loadStored(s.id)">Open</button>
-                <button class="lib-del" title="Delete from local storage" @click="a.deleteStored(s)"><i class="ti ti-trash"></i></button>
+                <button v-if="s.canEdit !== false" class="lib-del" :title="app.remote.on && !s.local ? 'Delete from the platform' : 'Delete from local storage'" @click="a.deleteStored(s)"><i class="ti ti-trash"></i></button>
               </td>
             </tr>
           </tbody>
         </table>
-        <div v-else class="lib-empty">No configurations in local storage.</div>
-        <p class="muted small">Configurations live in this browser's local storage. Your current work is saved before another one opens.</p>
+        <div v-else class="lib-empty">[[ !app.remote.on ? 'No configurations in local storage.'
+                                         : loadTab === 'mine' ? 'You have no configurations yet.' : 'No configurations are shared yet.' ]]</div>
+        <p v-if="app.remote.on" class="muted small">Configurations are stored on the platform, private until you share them.
+           A shared one opens for everyone; only you can change it, others save their own copy. Your current work is saved before another one opens.</p>
+        <p v-else class="muted small">Configurations live in this browser's local storage. Your current work is saved before another one opens.</p>
       </div>
     </div>
   </div>
@@ -1217,7 +1599,9 @@ const Root = {
         <button class="modal-close" @click="app.modal = null"><i class="ti ti-x"></i></button>
       </div>
       <div class="modal-body">
-        <p>Version <b>v[[ app.cfg.version ]]</b> will be stored in local storage as it is now, with a link to the new version.
+        <p v-if="sharedBy">Version <b>v[[ app.cfg.version ]]</b> belongs to [[ sharedBy ]] and stays as stored.
+           The new version is your own copy, with its own ID and a link back to it.</p>
+        <p v-else>Version <b>v[[ app.cfg.version ]]</b> will be stored [[ app.remote.on ? 'on the platform' : 'in local storage' ]] as it is now, with a link to the new version.
            You then continue working on the new version, a copy with its own ID.</p>
         <p v-if="nextVersionTitle" class="warn-box">This version already has a later version (v[[ nextVersionTitle ]]).
            The new version starts a branch, and this version's link will point to it.</p>
@@ -1248,7 +1632,7 @@ const Root = {
         </label>
         <label class="radio-card" :class="{active: exportOpts.pkg}">
           <input type="radio" :value="true" v-model="exportOpts.pkg">
-          <span><b>Version package</b>: all [[ familySize ]] linked version(s) from local storage<br><span class="fname">[[ M.packageFileName(app.cfg) ]]</span></span>
+          <span><b>Version package</b>: all [[ familySize ]] linked version(s)<br><span class="fname">[[ M.packageFileName(app.cfg) ]]</span></span>
         </label>
         <label class="check"><input type="checkbox" v-model="exportOpts.results"> Include results (view contents, execution log)</label>
       </div>
@@ -1316,7 +1700,8 @@ const Root = {
       <div class="modal-body"><p class="ask-msg">[[ app.ask.message ]]</p></div>
       <div class="modal-actions">
         <button class="tb-btn ghost" @click="answerAsk(false)">Cancel</button>
-        <button class="tb-btn danger" @click="answerAsk(true)" v-focus>[[ app.ask.okLabel ]]</button>
+        <button v-if="app.ask.altLabel" class="tb-btn ghost" @click="answerAsk('alt')">[[ app.ask.altLabel ]]</button>
+        <button class="tb-btn" :class="{danger: app.ask.danger}" @click="answerAsk(true)" v-focus>[[ app.ask.okLabel ]]</button>
       </div>
     </div>
   </div>
@@ -1354,6 +1739,7 @@ async function start() {
   const params = new URLSearchParams(window.location.search);
   app.devMode = !['user', 'final'].includes(params.get('mode'));   // final: 1.x name
   await loadEnvironment();
+  await startPlatformStorage();
 
   const setupUrl = params.get('setup');
   let loaded = false;
@@ -1371,8 +1757,8 @@ async function start() {
     }
   }
   if (!loaded) {
-    const currentId = M.storage.getCurrentId();
-    if (!(currentId && M.storage.has(currentId) && openStored(currentId))) setConfig(M.newConfig(), { fresh: true });
+    const id = M.storage.getCurrentId();
+    if (!(id && (store || M.storage.has(id)) && await openStored(id, { quiet: true }))) setConfig(M.newConfig(), { fresh: true });
   }
   ready = true;
   saveCurrent();
@@ -1382,7 +1768,11 @@ async function start() {
   // Save before the page goes away (closing, reloading, switching apps on mobile).
   window.addEventListener('beforeunload', () => saveCurrent());
   window.addEventListener('pagehide', () => saveCurrent());
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveCurrent(); });
+  // Inside the platform, also send it now: the page may not come back.
+  document.addEventListener('visibilitychange', () => {
+    leaving = document.visibilityState === 'hidden';
+    if (leaving) { saveCurrent(); if (store && remote.pending.length) syncNow(); }
+  });
   // A pressed drag handle released without dragging must not leave the block draggable.
   window.addEventListener('mouseup', () => { if (!app.drag.blockId) app.drag.armed = null; });
 }

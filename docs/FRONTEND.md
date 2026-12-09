@@ -14,6 +14,7 @@ The UI uses the same stack as Mundorum noid and VP Studio, with no build step:
 ## Module split
 
 - `js/configmodel.js` (imported as `M`): **pure logic, no Vue, no DOM** except `downloadJson`. It holds constants and ids, the block catalog, `makeBlock`/`normalizeBlock`, `newConfig`, `fromDocument`/`toDocument`, 1.x migration, `parseImport`, `storage`, versioning helpers, file names, model helpers and request builders. Put new format or storage logic here.
+- `js/platformstore.js`: the platform's configuration API (`createPlatformStore(api, base)`: `list`, `get`, `put`, `remove`, `share`; `PlatformError` with `status` and `body`), `tracking` (the pending and known maps in local storage) and `canonicalJson`. No Vue. Used only inside the platform.
 - `js/app.js`: the reactive store, persistence, `actions`, event handling, the components (`NerView`, `TextualView`, `LogView`, `BlockCard`, `Root`) and startup.
 
 ## State (`app`, a `reactive` store in app.js)
@@ -26,7 +27,7 @@ The UI uses the same stack as Mundorum noid and VP Studio, with no build step:
 | `running` | `null`, `'all'` or the id of the agent running alone; disables run, new and load actions |
 | `agentStatus` | block id → `{state: running|done|error, message}` |
 | `modal` | `null|'load'|'version'|'export'|'env'` |
-| `ask` | open confirmation `{message, okLabel, resolve}`; rendered above any modal |
+| `ask` | open confirmation `{message, okLabel, altLabel, danger, resolve}`; rendered above any modal. `ask()` resolves `true`, `false` (Cancel, Esc, backdrop) or `'alt'` (the optional third button) |
 | `showConfigMeta` | config description panel open |
 | `drag` | `{armed, blockId, rowId, zone}` |
 | `toasts` | at most 4; errors last 6 s, others 3.5 s |
@@ -35,6 +36,7 @@ The UI uses the same stack as Mundorum noid and VP Studio, with no build step:
 | `fresh` | the open config is an untouched New Config not written yet |
 | `extracting` | PDF data source id → `true` while its files are being converted (`addDocuments`) |
 | `auth` | `{state: checking\|open\|signin\|ok, user, error}`: Mundorum platform sign-in; `open` = standalone |
+| `remote` | platform storage: `{on, list, known, pending, syncing, error}` (see *Platform storage*); `on` false standalone |
 
 Module-level variables: `lastSavedSignature` (JSON of the last written document without `updatedAt`), `pristineSignature`, and `ready` (no saving until startup finishes).
 
@@ -49,6 +51,19 @@ Module-level variables: `lastSavedSignature` (JSON of the last written document 
 - Root renders *Loading…* (`checking`), the sign-in screen (`signin`), or the app (`open`, `ok`). Toasts are outside that switch.
 - Signed in, the topbar ends with *Mundorum home* (`/`), the user's picture (title = email) and *Sign out* (`actions.signOut`: save, `signOut()`, go to `/`).
 
+## Platform storage
+
+Inside the platform (`GET platform` gives `configsApi`), `startPlatformStorage()` creates `store` and Save/Load use the platform database. Standalone, `store` is `null` and none of this runs. Local storage stays the working copy: everything below adds to the standalone rules.
+
+- **Bookkeeping** (persisted by `tracking`): `remote.pending`, ids saved in this browser and not yet sent; `remote.known`, id → the server summary the local copy is based on (its `revision`). `remote.list` is the last `GET` of the summaries.
+- **Saving.** `saveCurrent` marks the config pending when it writes (or on an explicit Save of a config the platform has never seen) and schedules `syncNow` (1.5 s debounce). `actions.save` awaits `syncNow` and reports *to the platform* or *not yet on the platform*. When the tab is hidden the page saves and sends at once, with `keepalive` when the body is under 60 KB; whatever is still pending is sent at the next visit.
+- **`pushPending`** sends each pending config with `PUT {document, revision: known.revision ?? null}`. Unreachable or 5xx: it stays pending. 409 with the stored summary → `resolveConflict`: identical content (`canonicalJson`, since `jsonb` reorders keys; e.g. a save whose answer was lost) is adopted silently; otherwise `ask` offers *Keep mine as a new version* (`forkDocument(id, {asVersion: true})`, then the stored copy replaces the local one), *Load the stored copy* (`adoptStored`), or Cancel (stays pending, `blocked` until the next Save or visit). 403 (someone else's shared one): forked as your copy. 409 without a summary (id taken by someone's private config): moved to a new id. Other errors: `blocked`, with a toast.
+- **Someone else's shared config** (`canEdit(id)` false): it opens normally and autosave keeps changes in this browser, but it is never sent. The topbar shows *Shared by <owner>*, and *Save Config* becomes *Save as my copy* (`actions.saveAsCopy`: `forkDocument` as a new version linked to it, the next free label, then save and send; the local copy of the original is dropped, so it reverts to the stored one). *New version* does the same with the chosen label and does not write the original's `nextVersion`.
+- **Opening** (`openStored`, now async) uses `freshDocument(id)`: the local copy when pending, when only in this browser, or when `known.revision` equals the listed revision; otherwise `GET` (cached locally). 404 forgets it.
+- **`refreshRemote`** (startup, opening the Load dialog) reloads the list, updates rights in `known` (not the revision), and forgets local copies of known configs no longer on the platform (deleted or unshared), except the open one.
+- **Load dialog**: tabs *Mine* (with the *Shared* toggle → `actions.toggleShare`) and *Shared with everyone* (owner column; delete only when `canEdit`, i.e. for managers). Configs only in this browser show a *this browser* chip; those not pending (from before the platform stored them) are offered in a banner, *Send to the platform* (`actions.uploadLocal`). *Earlier* means a later version exists that this user can see. Delete removes it from the platform (the server relinks the neighbours) and locally.
+- **Families** (`familyLabels`, `nextVersionTitle`, export of a version package) use `allSummaries()`: the platform list plus configs only in this browser. A package export fetches the documents it lacks.
+
 ## Persistence rules
 
 - **Every write goes through `saveCurrent({announce})`.** It serializes `toDocument(cfg, {results: true})` and skips the write when the signature equals the last one (so `updatedAt` stays meaningful), unless the id is missing from storage. Then it sets the current id and clears `fresh`. With `announce` (the Save Config button) it shows a toast. `QuotaExceededError` becomes an explanatory toast.
@@ -62,8 +77,9 @@ Module-level variables: `lastSavedSignature` (JSON of the last written document 
 0. `platformSignIn()`: `GET platform`. Standalone → `auth.state = 'open'`. Inside the Mundorum platform → sign in first (see *Mundorum platform*); signed out, `start()` stops at the sign-in screen.
 1. `?mode=user` or `?mode=final` → User Mode.
 2. `loadEnvironment()`: `GET environment`. The model list is `localStorage env.models`, else the server defaults. A deep watch then persists edits.
-3. `?setup=<url>`: fetch and import (2.0, 1.x or package); otherwise open the stored current config, otherwise a fresh New Config.
-4. `ready = true`, `saveCurrent()` (no-op when pristine), tab title follows the config title, unload listeners registered.
+3. Inside the platform, `startPlatformStorage()`: list, then send what is pending (conflicts are asked here).
+4. `?setup=<url>`: fetch and import (2.0, 1.x or package); otherwise open the stored current config (inside the platform, from the platform when its copy is newer), otherwise a fresh New Config. A new browser starts with a New Config; the user's configurations are in Load Config.
+5. `ready = true`, `saveCurrent()` (no-op when pristine), tab title follows the config title, unload listeners registered.
 
 ## Versioning
 
