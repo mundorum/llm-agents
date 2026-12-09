@@ -29,7 +29,8 @@ SYSTEM_VERSION = "2.0"
 #                        "Authorization: Bearer <key>" (the platform's proxy)
 #   OLLAMA_BASE_URL      Ollama server for internal LLMs (e.g. the host's)
 PLATFORM_MODE = os.environ.get("MUNDORUM_PLATFORM", "").strip().lower() in ("1", "true", "yes")
-OLLAMA_BASE_URL = os.environ.get("OLLAMA_BASE_URL", "").strip() or "http://localhost:11434"
+# No trailing slash: the client appends "/api/generate".
+OLLAMA_BASE_URL = os.environ.get("OLLAMA_BASE_URL", "").strip().rstrip("/") or "http://localhost:11434"
 
 def require_service_key(authorization: str = Header(default="")):
     """With AGENTS_API_KEY set, API calls must come from the platform's proxy."""

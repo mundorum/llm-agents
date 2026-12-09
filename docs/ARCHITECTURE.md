@@ -164,7 +164,7 @@ browser ─▶ platform Django server: /agents/<path> ─▶ agents container :7
 |---|---|---|
 | build argument `WITH_OLLAMA` | `1`: Ollama installed and run in the container | `0`: no Ollama in the image |
 | build argument `TORCH_VARIANT` | empty: torch from PyPI, with CUDA libraries (image ≈ 7 GB with Ollama's) | `cpu`: PyTorch's CPU-only build (image ≈ 3 GB) |
-| `OLLAMA_BASE_URL` | unset → `http://localhost:11434` | the Docker host's Ollama, `http://host.docker.internal:11434` (as noid) |
+| `OLLAMA_BASE_URL` | unset → `http://localhost:11434` | the platform's `AGENTS_OLLAMA_URL`: the Ollama server noid's LM components use (http or https, e.g. a GPU machine); default the Docker host, `http://host.docker.internal:11434`. A trailing `/` is dropped |
 | provider keys | Space secrets (`<PROVIDER>_API_KEY` env vars) | files `secrets/<provider>_api_key` mounted at `/run/secrets` (as noid and VP Studio; never env vars) |
 | `MUNDORUM_PLATFORM` | unset | `1`: `/platform` reports `auth: true`, so the page signs in first |
 | `AGENTS_API_KEY` | unset | shared secret with the platform server; the API refuses calls without it |

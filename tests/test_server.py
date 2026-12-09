@@ -107,4 +107,9 @@ try:
 finally:
     del os.environ['AGENTS_API_KEY']
 assert server.get_llm('phi4-mini').base_url == server.OLLAMA_BASE_URL
+# OLLAMA_BASE_URL with a trailing slash (e.g. an https URL copied from a browser) loses it
+import subprocess
+out = subprocess.run([sys.executable, '-c', 'import server; print(server.OLLAMA_BASE_URL)'], cwd=str(ROOT), capture_output=True, text=True,
+                     env={**os.environ, 'OLLAMA_BASE_URL': 'https://ollama.example.org/'}).stdout.strip().splitlines()[-1]
+assert out == 'https://ollama.example.org', out
 print("ALL OK")
