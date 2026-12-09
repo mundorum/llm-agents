@@ -6,6 +6,11 @@ FROM python:3.11-slim
 # The build context is always this project's root, on HF and in the platform.
 ARG WITH_OLLAMA=1
 ENV WITH_OLLAMA=${WITH_OLLAMA}
+# TORCH_VARIANT=cpu (the Mundorum platform): PyTorch's CPU-only build, without
+# the CUDA libraries and triton (~4 GB smaller). torch serves only NER and the
+# SQL agent's embeddings there; LLMs run in the host's Ollama. Empty (default,
+# HuggingFace): torch as resolved from PyPI by requirements.txt.
+ARG TORCH_VARIANT=
 
 WORKDIR /app
 
@@ -22,8 +27,15 @@ RUN if [ "$WITH_OLLAMA" = "1" ]; then curl -fsSL https://ollama.ai/install.sh | 
 # Copy requirements first for better caching
 COPY requirements.txt .
 
-# Install Python dependencies
-RUN pip install --no-cache-dir -r requirements.txt
+# Install Python dependencies. With TORCH_VARIANT=cpu, the torch version pinned
+# in requirements.txt is installed first from PyTorch's CPU index; its version
+# (e.g. 2.6.0+cpu) satisfies the pin, so the second pip keeps it.
+RUN if [ "$TORCH_VARIANT" = "cpu" ]; then \
+      TORCH_PIN="$(sed -n 's/^torch==//p' requirements.txt)" && \
+      test -n "$TORCH_PIN" && \
+      pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu "torch==$TORCH_PIN"; \
+    fi && \
+    pip install --no-cache-dir -r requirements.txt
 
 # Copy application files
 COPY server.py .

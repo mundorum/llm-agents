@@ -143,7 +143,7 @@ When adding an event, emit it in server.py, handle it in `handleEvent` (app.js),
 
 ## Deployment
 
-- `Dockerfile`: python:3.11-slim, apt `curl zstd swi-prolog`, the Ollama install script (only with the build argument `WITH_OLLAMA=1`, the default), `pip install -r requirements.txt` (pypdf for PDF sources), explicit `COPY` of each server file plus `static/`, `data/` and `start.sh`. Port 7860. `start.sh`: with `WITH_OLLAMA=1` it starts `ollama serve` and pulls `phi4-mini`, `MedAIBase/MedGemma1.5:4b` and `deepseek-coder:1.3b`; then it runs uvicorn. NER models download on first use.
+- `Dockerfile`: python:3.11-slim, apt `curl zstd swi-prolog`, the Ollama install script (only with the build argument `WITH_OLLAMA=1`, the default), `pip install -r requirements.txt` (pypdf for PDF sources; with `TORCH_VARIANT=cpu`, the pinned torch version is installed first from PyTorch's CPU index, and its `+cpu` version satisfies the pin), explicit `COPY` of each server file plus `static/`, `data/` and `start.sh`. Port 7860. `start.sh`: with `WITH_OLLAMA=1` it starts `ollama serve` and pulls `phi4-mini`, `MedAIBase/MedGemma1.5:4b` and `deepseek-coder:1.3b`; then it runs uvicorn. NER models download on first use.
 - The build context is this project's root, on HuggingFace and in the Mundorum platform alike. `.dockerignore` keeps `secrets/`, `.venv/`, `tests/` and `.git/` out of it.
 - `secrets/` is never copied. On the Space, keys are Space secrets (env vars).
 - HF docs say Docker Spaces run as UID 1000, while the image keeps Ollama data in `/root/.ollama`. This has worked since 1.x; it is the first place to look if model writes ever fail.
@@ -163,6 +163,7 @@ browser ─▶ platform Django server: /agents/<path> ─▶ agents container :7
 | Setting | Standalone (HF) | Platform (`docker-compose.yml` there) |
 |---|---|---|
 | build argument `WITH_OLLAMA` | `1`: Ollama installed and run in the container | `0`: no Ollama in the image |
+| build argument `TORCH_VARIANT` | empty: torch from PyPI, with CUDA libraries (image ≈ 7 GB with Ollama's) | `cpu`: PyTorch's CPU-only build (image ≈ 3 GB) |
 | `OLLAMA_BASE_URL` | unset → `http://localhost:11434` | the Docker host's Ollama, `http://host.docker.internal:11434` (as noid) |
 | provider keys | Space secrets (`<PROVIDER>_API_KEY` env vars) | files `secrets/<provider>_api_key` mounted at `/run/secrets` (as noid and VP Studio; never env vars) |
 | `MUNDORUM_PLATFORM` | unset | `1`: `/platform` reports `auth: true`, so the page signs in first |
